@@ -252,6 +252,11 @@ func run(cmd *cobra.Command, args []string) error {
 		log.WithFields(logrus.Fields{
 			"file": cbzFileName,
 		}).Info("chapter downloaded")
+
+		err = os.RemoveAll(chapterCacheDir)
+		if err != nil {
+			log.WithError(err).Fatal("failed to remove chapter cache dir")
+		}
 	}
 
 	log.Info("exit")
