@@ -126,11 +126,13 @@ func run(cmd *cobra.Command, args []string) error {
 	})
 
 	if err := manga.Build(ctx, flagURL); err != nil {
+		fmt.Printf("ERROR: failed to get manga info: %v\n", err)
 		log.WithError(err).WithField("url", flagURL).Fatal("failed to build manga fetcher")
 	}
 
 	branches := manga.GetBranches()
 	if len(branches) == 0 {
+		fmt.Printf("ERROR: no translations found\n")
 		log.Fatal("no translations found")
 	}
 
@@ -146,10 +148,12 @@ func run(cmd *cobra.Command, args []string) error {
 	for _, id := range branchesIdArray {
 		chapters, err := manga.GetChaptersByBranchID(ctx, id)
 		if err != nil {
+			fmt.Printf("ERROR: failed to get chapters: %v\n", err)
 			log.WithError(err).WithField("branchID", id).Fatal("failed to get chapters")
 		}
 
 		if len(chapters) == 0 {
+			fmt.Printf("ERROR: no chapters found\n")
 			log.WithField("branchID", id).Fatal("no chapters found")
 		}
 
@@ -239,6 +243,7 @@ func run(cmd *cobra.Command, args []string) error {
 	mangaDir := path.Join(flagDownloadsDir, manga.GetNames()[0])
 	err = os.MkdirAll(mangaDir, 0700)
 	if err != nil {
+		fmt.Printf("ERROR: failed to create manga directory: %v\n", err)
 		log.WithError(err).WithField("directory", mangaDir).Fatal("failed to create manga directory")
 	}
 
@@ -261,21 +266,25 @@ func run(cmd *cobra.Command, args []string) error {
 		chapterCacheDir := path.Join(cacheDir, chapterName)
 		err := os.MkdirAll(chapterCacheDir, 0700)
 		if err != nil {
+			fmt.Printf("ERROR: failed to create cache directory: %v\n", err)
 			log.WithError(err).WithField("directory", chapterCacheDir).Fatal("failed to create cache directory")
 		}
 
 		pages, err := manga.GetChapterPagesURLs(ctx, c, branchID)
 		if err != nil {
+			fmt.Printf("ERROR: failed to get chapter pages: %v\n", err)
 			log.WithError(err).Fatal("failed to get chapter pages")
 		}
 
 		fmt.Printf("Downloading: %s\n", chapterName)
 		if err := downloaderClient.Download(ctx, chapterCacheDir, pages); err != nil {
+			fmt.Printf("ERROR: failed to download chapter: %v\n", err)
 			log.WithError(err).Fatal("failed to download chapter")
 		}
 
 		err = packToCBZ(chapterCacheDir, cbzFileName)
 		if err != nil {
+			fmt.Printf("ERROR: failed to pack to cbz: %v\n", err)
 			log.WithFields(logrus.Fields{
 				"file": cbzFileName,
 			}).WithError(err).Fatal("failed to pack to cbz")
@@ -287,6 +296,7 @@ func run(cmd *cobra.Command, args []string) error {
 
 		err = os.RemoveAll(chapterCacheDir)
 		if err != nil {
+			fmt.Printf("ERROR: failed to remove chapter cache dir: %v\n", err)
 			log.WithError(err).Fatal("failed to remove chapter cache dir")
 		}
 	}
