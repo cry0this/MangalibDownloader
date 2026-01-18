@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/avast/retry-go/v4"
+	"github.com/schollz/progressbar/v3"
 	"github.com/sirupsen/logrus"
 )
 
@@ -53,9 +54,10 @@ func (d Downloader) Download(ctx context.Context, directory string, urls map[int
 	guard := make(chan int, d.threadsLimit)
 	defer close(guard)
 
+	bar := progressbar.Default(int64(len(urls)))
+
 	errors := make(chan error, len(urls))
 	defer close(errors)
-
 	for k, v := range urls {
 		guard <- 0
 		go func() {
@@ -63,6 +65,7 @@ func (d Downloader) Download(ctx context.Context, directory string, urls map[int
 			if err != nil {
 				d.logger.WithError(err).Error("download failed")
 			}
+			bar.Add(1)
 			errors <- err
 			<-guard
 		}()

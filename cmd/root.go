@@ -249,13 +249,16 @@ func run(cmd *cobra.Command, args []string) error {
 			continue
 		}
 
-		cbzFileName := path.Join(mangaDir, fmt.Sprintf("Volume %s Chapter %s - %s.cbz", c.Volume, c.Number, c.Name))
+		chapterName := fmt.Sprintf("%s - %s", c.Number, c.Name)
+
+		cbzFileName := path.Join(mangaDir, fmt.Sprintf("%s.cbz", chapterName))
 		if _, err := os.Stat(cbzFileName); err == nil {
 			log.WithField("file", cbzFileName).Info("chapter already exists, skipping")
+			fmt.Printf("Already downloaded: %s\n", chapterName)
 			continue
 		}
 
-		chapterCacheDir := path.Join(cacheDir, fmt.Sprintf("Volume %s Chapter %s - %s", c.Volume, c.Number, c.Name))
+		chapterCacheDir := path.Join(cacheDir, chapterName)
 		err := os.MkdirAll(chapterCacheDir, 0700)
 		if err != nil {
 			log.WithError(err).WithField("directory", chapterCacheDir).Fatal("failed to create cache directory")
@@ -266,6 +269,7 @@ func run(cmd *cobra.Command, args []string) error {
 			log.WithError(err).Fatal("failed to get chapter pages")
 		}
 
+		fmt.Printf("Downloading: %s\n", chapterName)
 		if err := downloaderClient.Download(ctx, chapterCacheDir, pages); err != nil {
 			log.WithError(err).Fatal("failed to download chapter")
 		}
