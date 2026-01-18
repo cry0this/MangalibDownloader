@@ -190,7 +190,6 @@ func fetchData[T any](ctx context.Context, data *T, req *http.Request, retryAtte
 		retry.OnRetry(func(n uint, err error) {
 			log := logger.WithFields(logrus.Fields{
 				"attempt": n + 1,
-				"timeout": timeout.Seconds(),
 				"url":     req.URL.String(),
 			})
 

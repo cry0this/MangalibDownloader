@@ -227,7 +227,6 @@ func (d Downloader) doRequestWithRetry(ctx context.Context, req *http.Request) (
 		retry.OnRetry(func(n uint, err error) {
 			log := d.logger.WithFields(logrus.Fields{
 				"attempt": n + 1,
-				"timeout": d.timeout.Seconds(),
 				"url":     req.URL.String(),
 			})
 
