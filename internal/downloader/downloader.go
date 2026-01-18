@@ -8,7 +8,6 @@ import (
 	"mime"
 	"net/http"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/avast/retry-go/v4"
@@ -51,31 +50,30 @@ func NewDownloader(opts DownloaderOpts) *Downloader {
 }
 
 func (d Downloader) Download(ctx context.Context, directory string, urls map[int64]string) error {
-	var wg sync.WaitGroup
-	var threads uint = 0
-	ch := make(chan error, len(urls))
+	guard := make(chan int, d.threadsLimit)
+	defer close(guard)
+
+	errors := make(chan error, len(urls))
+	defer close(errors)
 
 	for k, v := range urls {
-		threads++
-		wg.Go(func() {
+		guard <- 0
+		go func() {
 			err := d.download(ctx, v, fmt.Sprintf("%s/%d", directory, k))
-			ch <- err
-		})
-
-		if threads >= d.threadsLimit {
-			wg.Wait()
-			threads = 0
-		}
+			if err != nil {
+				d.logger.WithError(err).Error("download failed")
+			}
+			errors <- err
+			<-guard
+		}()
 	}
-
-	wg.Wait()
 
 	var resultError error = nil
 
 	for i := 0; i < len(urls); i++ {
-		err := <-ch
+		err := <-errors
 		if err != nil {
-			resultError = fmt.Errorf("got some download errors")
+			resultError = fmt.Errorf("failed to download some of the urls")
 		}
 	}
 

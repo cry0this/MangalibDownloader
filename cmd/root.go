@@ -218,7 +218,7 @@ func run(cmd *cobra.Command, args []string) error {
 		log.WithError(err).WithField("directory", mangaDir).Fatal("failed to create manga directory")
 	}
 
-	cacheDir := path.Join(flagDownloadsDir, "cache", manga.GetNames()[0])
+	cacheDir := path.Join(flagDownloadsDir, "__cache", manga.GetNames()[0])
 
 	for _, c := range chapters {
 		cbzFileName := path.Join(mangaDir, fmt.Sprintf("Volume %s Chapter %s - %s.cbz", c.Volume, c.Number, c.Name))
@@ -238,7 +238,9 @@ func run(cmd *cobra.Command, args []string) error {
 			log.WithError(err).Fatal("failed to get chapter pages")
 		}
 
-		downloaderClient.Download(ctx, chapterCacheDir, pages)
+		if err := downloaderClient.Download(ctx, chapterCacheDir, pages); err != nil {
+			log.WithError(err).Fatal("failed to download chapter")
+		}
 
 		err = packToCBZ(chapterCacheDir, cbzFileName)
 		if err != nil {
