@@ -38,10 +38,10 @@ func RenderChaptersTable(chapters []api.Chapter) {
 	t := table.NewWriter()
 	t.Style().Format.Header = text.FormatTitle
 
-	t.AppendHeader(table.Row{"Volume", "Chapter", "Name"})
+	t.AppendHeader(table.Row{"#", "Volume", "Chapter", "Name"})
 
-	for _, c := range chapters {
-		t.AppendRow(table.Row{c.Volume, c.Number, c.Name})
+	for i, c := range chapters {
+		t.AppendRow(table.Row{i, c.Volume, c.Number, c.Name})
 	}
 
 	fmt.Printf("\nGot chapters:\n%s\n", t.Render())

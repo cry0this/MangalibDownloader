@@ -30,6 +30,7 @@ const (
 	defaultThreads       = 2
 	defaultDownloadsDir  = "downloads"
 	defaultTokenFile     = "auth-token.txt"
+	defaultLogFile       = "mangalib-downloader.log"
 
 	namespace = "main"
 )
@@ -42,6 +43,7 @@ var (
 	flagThreads       uint
 	flagDownloadsDir  string
 	flagTokenFile     string
+	flagLogFile       string
 )
 
 var rootCmd = &cobra.Command{
@@ -66,6 +68,7 @@ func init() {
 	rootCmd.PersistentFlags().UintVarP(&flagThreads, "threads", "c", defaultThreads, "concurrent threads count for downloading")
 	rootCmd.PersistentFlags().StringVarP(&flagDownloadsDir, "downloads-dir", "p", defaultDownloadsDir, "path to downloads directory")
 	rootCmd.PersistentFlags().StringVarP(&flagTokenFile, "auth-token-file", "f", defaultTokenFile, "path to auth token file")
+	rootCmd.PersistentFlags().StringVarP(&flagLogFile, "log-file", "l", defaultLogFile, "path to log file")
 }
 
 func validateArgs(args []string) error {
@@ -89,10 +92,12 @@ func run(cmd *cobra.Command, args []string) error {
 
 	flagURL := args[0]
 
-	logger, err := logger.NewLogger(flagDebug)
+	logger, err := logger.NewLogger(flagDebug, flagLogFile)
 	if err != nil {
 		return err
 	}
+
+	fmt.Printf("Writing log to: %s\n", flagLogFile)
 
 	log := logger.WithField("namespace", namespace)
 	log.Info("starting Mangalib Downloader")
@@ -175,7 +180,7 @@ func run(cmd *cobra.Command, args []string) error {
 
 		if err != nil {
 			log.WithError(err).Error("failed to get ID")
-			if !console.Confirm("Retry?", true) {
+			if !console.Confirm("Failed to get ID. Retry?", true) {
 				log.Info("exit")
 				return nil
 			}
@@ -185,7 +190,7 @@ func run(cmd *cobra.Command, args []string) error {
 		_, ok := branches[branchID]
 		if !ok {
 			log.Error("invalid ID")
-			if !console.Confirm("Retry?", true) {
+			if !console.Confirm("Invalid ID. Retry?", true) {
 				log.Info("exit")
 				return nil
 			}
@@ -196,11 +201,30 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 
 	chapters := chaptersByBranchID[branchID]
-
 	console.RenderChaptersTable(chapters)
-	if !console.Confirm("Continue?", true) {
-		log.Info("exit")
-		return nil
+
+	var downloadFrom uint
+	for {
+		err = console.SelectWithDefaultValue(&downloadFrom, "Which chapter download from?", 0)
+		if err != nil {
+			log.WithError(err).Error("failed to select chapter")
+			if !console.Confirm("Failed to select chapter. Retry?", true) {
+				log.Info("exit")
+				return nil
+			}
+			continue
+		}
+
+		if downloadFrom > uint(len(chapters)) {
+			log.WithField("chapter", downloadFrom).Error("chapter not found")
+			if !console.Confirm("Chapter not found. Retry?", true) {
+				log.Info("exit")
+				return nil
+			}
+			continue
+		}
+
+		break
 	}
 
 	downloaderClient := downloader.NewDownloader(downloader.DownloaderOpts{
@@ -220,7 +244,11 @@ func run(cmd *cobra.Command, args []string) error {
 
 	cacheDir := path.Join(flagDownloadsDir, "__cache", manga.GetNames()[0])
 
-	for _, c := range chapters {
+	for i, c := range chapters {
+		if i < int(downloadFrom) {
+			continue
+		}
+
 		cbzFileName := path.Join(mangaDir, fmt.Sprintf("Volume %s Chapter %s - %s.cbz", c.Volume, c.Number, c.Name))
 		if _, err := os.Stat(cbzFileName); err == nil {
 			log.WithField("file", cbzFileName).Info("chapter already exists, skipping")
@@ -260,6 +288,8 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 
 	log.Info("exit")
+	fmt.Println("Done")
+
 	return nil
 }
 
