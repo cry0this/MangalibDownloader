@@ -324,7 +324,7 @@ func readAuthToken(fileName string) (string, error) {
 	return "", nil
 }
 
-func packToCBZ(cacheDir, fileName string) error {
+func packToCBZ(directory, fileName string) error {
 	// Create a new zip file
 	zipFile, err := os.Create(fileName)
 	if err != nil {
@@ -337,10 +337,11 @@ func packToCBZ(cacheDir, fileName string) error {
 	defer zipWriter.Close()
 
 	// Add the cache directory to the zip file
-	err = filepath.Walk(cacheDir, func(path string, info os.FileInfo, err error) error {
+	err = filepath.Walk(directory, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
+
 		if info.IsDir() {
 			return nil
 		}
@@ -352,7 +353,7 @@ func packToCBZ(cacheDir, fileName string) error {
 		}
 
 		// Set the file name
-		header.Name = path[len(cacheDir)+1:]
+		header.Name = path[len(directory)+1:]
 
 		// Add the file to the zip writer
 		writer, err := zipWriter.CreateHeader(header)
@@ -365,15 +366,13 @@ func packToCBZ(cacheDir, fileName string) error {
 		if err != nil {
 			return err
 		}
+		defer file.Close()
 
 		// Copy the file to the zip writer
 		_, err = io.Copy(writer, file)
 		if err != nil {
 			return err
 		}
-
-		// Close the file
-		file.Close()
 
 		return nil
 	})

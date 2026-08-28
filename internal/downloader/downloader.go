@@ -98,6 +98,7 @@ func (d Downloader) download(ctx context.Context, url, filePrefix string) error 
 	}
 
 	contentType := headResp.Header.Get("Content-Type")
+
 	extensions, err := mime.ExtensionsByType(contentType)
 	if err != nil {
 		d.logger.WithError(err).WithField("url", url).Error("failed to get file extension from content type")
@@ -105,6 +106,12 @@ func (d Downloader) download(ctx context.Context, url, filePrefix string) error 
 	}
 
 	fileExt := extensions[len(extensions)-1]
+	// little hack
+	if contentType == "image/png" {
+		fileExt = ".png"
+	} else if contentType == "image/jpeg" {
+		fileExt = ".jpg"
+	}
 
 	contentLength := headResp.ContentLength
 	d.logger.WithField("url", url).Debugf("content length is %d bytes", contentLength)
