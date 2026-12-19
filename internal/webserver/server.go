@@ -27,6 +27,7 @@ import (
 	"github.com/cry0this/MangalibDownloader/internal/jobs"
 	"github.com/cry0this/MangalibDownloader/internal/mangalib"
 	"github.com/cry0this/MangalibDownloader/internal/mangalib/api"
+	"github.com/cry0this/MangalibDownloader/internal/settings"
 )
 
 // Options configures the web server.
@@ -42,8 +43,11 @@ type Options struct {
 	// cache cleanup endpoint.
 	RemoveJob func(job *jobs.Job) error
 	// CacheMaxAge limits how old finished jobs may be before the cleanup
-	// endpoint removes them (default 24h).
+	// endpoint removes them (default 24h). Ignored when Settings is set.
 	CacheMaxAge time.Duration
+	// Settings provides the runtime-editable settings shown on the
+	// settings page; when set, live values override static options.
+	Settings *settings.Manager
 }
 
 // PreviewOptions configures API clients used by the preview endpoint.
@@ -69,7 +73,10 @@ type Server struct {
 
 // NewServer creates the web server.
 func NewServer(opts Options, store *jobs.Store) (*Server, error) {
-	tmpl, err := template.ParseFS(templateFS, "templates/*.html")
+	funcMap := template.FuncMap{
+		"formatDur": func(d time.Duration) string { return d.String() },
+	}
+	tmpl, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parsing templates: %w", err)
 	}
@@ -99,6 +106,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/jobs/cancel", s.auth(s.handleCancelJob))
 	mux.HandleFunc("/api/jobs/delete", s.auth(s.handleDeleteJob))
 	mux.HandleFunc("/api/cache/cleanup", s.auth(s.handleCacheCleanup))
+	mux.HandleFunc("/api/settings", s.auth(s.handleSettingsAPI))
 	mux.HandleFunc("/api/events", s.auth(s.handleEvents))
 	mux.HandleFunc("/files/", s.auth(s.handleFiles))
 	mux.HandleFunc("/settings", s.auth(s.handleSettings))
@@ -224,6 +232,9 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	maxAge := s.opts.CacheMaxAge
+	if s.opts.Settings != nil {
+		maxAge = s.opts.Settings.Values().CacheMaxAge
+	}
 	if maxAge <= 0 {
 		maxAge = 24 * time.Hour
 	}
@@ -236,7 +247,69 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
-	s.render(w, "settings.html", map[string]any{"AuthOn": s.opts.Password != ""})
+	data := map[string]any{"AuthOn": s.opts.Password != ""}
+	if s.opts.Settings != nil {
+		data["Settings"] = s.opts.Settings.Values()
+	}
+	s.render(w, "settings.html", data)
+}
+
+// settingsForm is the POST body of the settings API.
+type settingsForm struct {
+	AuthToken     string `json:"auth_token"`
+	Threads       uint   `json:"threads"`
+	MaxJobs       uint   `json:"max_jobs"`
+	Timeout       uint   `json:"timeout"`
+	RetryAttempts uint   `json:"retry_attempts"`
+	CacheMaxAge   string `json:"cache_max_age"` // duration string like "24h"
+}
+
+// handleSettingsAPI serves the runtime settings: GET returns the current
+// values, POST validates and applies new ones.
+func (s *Server) handleSettingsAPI(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Settings == nil {
+		http.Error(w, "settings are not configured", http.StatusNotImplemented)
+		return
+	}
+
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, s.opts.Settings.Values())
+	case http.MethodPost:
+		var form settingsForm
+		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		if err != nil {
+			http.Error(w, "bad body", http.StatusBadRequest)
+			return
+		}
+		if err := json.Unmarshal(body, &form); err != nil {
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		maxAge, err := time.ParseDuration(form.CacheMaxAge)
+		if err != nil {
+			http.Error(w, "invalid cache_max_age: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		v := settings.Values{
+			AuthToken:     strings.TrimSpace(form.AuthToken),
+			Threads:       form.Threads,
+			MaxJobs:       form.MaxJobs,
+			Timeout:       form.Timeout,
+			RetryAttempts: form.RetryAttempts,
+			CacheMaxAge:   maxAge,
+		}
+		if err := s.opts.Settings.Set(r.Context(), v); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		s.opts.Logger.WithFields(logrus.Fields{
+			"threads": v.Threads, "max_jobs": v.MaxJobs,
+		}).Info("settings updated")
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 func (s *Server) handleMangaPage(w http.ResponseWriter, r *http.Request) {
@@ -264,12 +337,17 @@ func (s *Server) handleMangaPreview(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 
+	retryAttempts, timeout, authToken := s.opts.PreviewOpts.RetryAttempts, s.opts.PreviewOpts.Timeout, s.opts.PreviewOpts.AuthToken
+	if s.opts.Settings != nil {
+		v := s.opts.Settings.Values()
+		retryAttempts, timeout, authToken = v.RetryAttempts, v.Timeout, v.AuthToken
+	}
 	client := api.NewClient(api.ClientOpts{
 		Logger:        s.opts.Logger,
-		RetryAttempts: s.opts.PreviewOpts.RetryAttempts,
+		RetryAttempts: retryAttempts,
 		RetryDelay:    s.opts.PreviewOpts.RetryDelay,
-		Timeout:       s.opts.PreviewOpts.Timeout,
-		AuthToken:     s.opts.PreviewOpts.AuthToken,
+		Timeout:       timeout,
+		AuthToken:     authToken,
 	})
 
 	preview, err := mangalib.Preview(ctx, client, rawURL)
@@ -479,6 +557,9 @@ func (s *Server) handleCacheCleanup(w http.ResponseWriter, r *http.Request) {
 	}
 
 	maxAge := s.opts.CacheMaxAge
+	if s.opts.Settings != nil {
+		maxAge = s.opts.Settings.Values().CacheMaxAge
+	}
 	if maxAge <= 0 {
 		maxAge = 24 * time.Hour
 	}
@@ -613,6 +694,9 @@ type ChapterRecord struct {
 	PageDone  int    `json:"page_done"`
 	File      string `json:"file,omitempty"`
 	UpdatedAt string `json:"updated_at"`
+	// Job is the ID of the job this record came from; empty for records
+	// created before the field existed.
+	Job string `json:"job,omitempty"`
 }
 
 // GroupJobs groups jobs by manga URL, newest state first.
@@ -672,6 +756,7 @@ func GroupJobs(list []*jobs.Job) []MangaGroup {
 				PageDone:  c.PageDone,
 				File:      c.File,
 				UpdatedAt: j.Updated.Format(time.RFC3339),
+				Job:       c.Job,
 			}
 
 			prev, hadPrev := e.chapters[key]

@@ -29,6 +29,9 @@ type JobChapter struct {
 	// File is the CBZ path relative to the downloads directory, set when
 	// the chapter is downloaded successfully. Empty for skipped chapters.
 	File string `json:"file,omitempty"`
+	// Job is the ID of the job this record belongs to; set by the executor
+	// so the UI can tell records of the active job from older ones.
+	Job string `json:"job,omitempty"`
 }
 
 // Job is a single manga download task.
@@ -100,6 +103,15 @@ func NewStore(opts StoreOpts) (*Store, error) {
 	}
 
 	return s, nil
+}
+
+// SetMaxConc updates the concurrency limit at runtime.
+func (s *Store) SetMaxConc(n int) {
+	s.mu.Lock()
+	if n > 0 {
+		s.maxConc = n
+	}
+	s.mu.Unlock()
 }
 
 func (s *Store) Get(id string) (*Job, error) {

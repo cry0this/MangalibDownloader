@@ -35,27 +35,45 @@ type ExecutorOptions struct {
 // Executor runs jobs using the existing mangalib/downloader stack.
 type Executor struct {
 	opts ExecutorOptions
+	// optsFn, when set, overrides opts on every Run so runtime settings
+	// changes apply to subsequently started jobs.
+	optsFn func() ExecutorOptions
 }
 
-// NewExecutor creates an executor.
+// NewExecutor creates an executor with fixed options.
 func NewExecutor(opts ExecutorOptions) *Executor {
 	return &Executor{opts: opts}
+}
+
+// NewExecutorFunc creates an executor that resolves its options on every
+// Run, allowing runtime updates (e.g. from a settings page).
+func NewExecutorFunc(fn func() ExecutorOptions) *Executor {
+	return &Executor{optsFn: fn}
+}
+
+// options returns the options for the current run.
+func (e *Executor) options() ExecutorOptions {
+	if e.optsFn != nil {
+		return e.optsFn()
+	}
+	return e.opts
 }
 
 // Run executes a single job, updating its progress in place.
 // emit is called after progress changes so the web layer can refresh.
 func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
+	opts := e.options()
 	apiClient := api.NewClient(api.ClientOpts{
-		Logger:        e.opts.Logger,
-		RetryAttempts: e.opts.RetryAttempts,
-		RetryDelay:    e.opts.RetryDelay,
-		Timeout:       e.opts.Timeout,
-		AuthToken:     e.opts.AuthToken,
+		Logger:        opts.Logger,
+		RetryAttempts: opts.RetryAttempts,
+		RetryDelay:    opts.RetryDelay,
+		Timeout:       opts.Timeout,
+		AuthToken:     opts.AuthToken,
 	})
 
 	manga := mangalib.NewManga(mangalib.MangaOpts{
 		Client: apiClient,
-		Logger: e.opts.Logger,
+		Logger: opts.Logger,
 	})
 
 	if err := manga.Build(ctx, job.URL); err != nil {
@@ -126,19 +144,20 @@ func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 		job.Chapters = append(job.Chapters, JobChapter{
 			Name:   api.ChapterFileName(c),
 			Status: "pending",
+			Job:    job.ID,
 		})
 	}
 	emit()
 
 	downloaderClient := downloader.NewDownloader(downloader.DownloaderOpts{
-		Logger:        e.opts.Logger,
-		RetryAttempts: e.opts.RetryAttempts,
-		RetryDelay:    e.opts.RetryDelay,
-		Timeout:       e.opts.Timeout,
-		ThreadsLimit:  e.opts.ThreadsLimit,
+		Logger:        opts.Logger,
+		RetryAttempts: opts.RetryAttempts,
+		RetryDelay:    opts.RetryDelay,
+		Timeout:       opts.Timeout,
+		ThreadsLimit:  opts.ThreadsLimit,
 	})
 
-	mangaDir := filepath.Join(e.opts.DownloadsDir, mangaName)
+	mangaDir := filepath.Join(opts.DownloadsDir, mangaName)
 	// keep translations of the same manga separate: when a specific
 	// branch is requested, chapters go into a "<manga>/<team>" subdir
 	if job.BranchID != 0 {
@@ -149,7 +168,7 @@ func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 	if err := os.MkdirAll(mangaDir, 0700); err != nil {
 		return fmt.Errorf("failed to create manga directory: %w", err)
 	}
-	cacheDir := filepath.Join(e.opts.DownloadsDir, "__cache", mangaName)
+	cacheDir := filepath.Join(opts.DownloadsDir, "__cache", mangaName)
 
 	for i := range job.Chapters {
 		if err := ctx.Err(); err != nil {
@@ -160,7 +179,7 @@ func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 		ch.Status = "running"
 		emit()
 
-		if err := e.downloadChapter(ctx, manga, downloaderClient, cacheDir, mangaDir, e.opts.DownloadsDir, chapters[i+int(job.FromChapter)], branchID, ch, job.Force, emit); err != nil {
+		if err := e.downloadChapter(ctx, manga, downloaderClient, cacheDir, mangaDir, opts.DownloadsDir, chapters[i+int(job.FromChapter)], branchID, ch, job.Force, emit); err != nil {
 			ch.Status = "failed"
 			ch.Error = err.Error()
 			emit()

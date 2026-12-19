@@ -14,10 +14,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"github.com/spf13/cobra"
 
 	"github.com/cry0this/MangalibDownloader/internal/jobs"
 	"github.com/cry0this/MangalibDownloader/internal/logger"
+	"github.com/cry0this/MangalibDownloader/internal/settings"
 	"github.com/cry0this/MangalibDownloader/internal/webserver"
 )
 
@@ -37,6 +39,7 @@ var (
 	flagServeThreads uint
 	flagMaxJobs      uint
 	flagCacheMaxAge  time.Duration
+	flagValkeyAddr   string
 )
 
 var serveCmd = &cobra.Command{
@@ -55,6 +58,7 @@ func init() {
 	serveCmd.Flags().UintVar(&flagMaxJobs, "max-jobs", uintEnvOr("MD_MAX_JOBS", defaultMaxJobs), "concurrent manga jobs")
 	serveCmd.Flags().DurationVar(&flagCacheMaxAge, "cache-max-age", durationEnvOr("MD_CACHE_MAX_AGE", 24*time.Hour), "finished downloads older than this are removable via cache cleanup")
 	serveCmd.Flags().BoolVar(&flagDebug, "debug", envBoolOr("MD_DEBUG", false), "enable debug logging")
+	serveCmd.Flags().StringVar(&flagValkeyAddr, "valkey-addr", os.Getenv("MD_VALKEY_ADDR"), "valkey/redis address for tasks and settings storage (empty = JSON file fallback)")
 	rootCmd.AddCommand(serveCmd)
 }
 
@@ -76,19 +80,49 @@ func runServe(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("creating downloads dir: %w", err)
 	}
 
-	executor := jobs.NewExecutor(jobs.ExecutorOptions{
-		DownloadsDir:  downloadsDir,
-		Logger:        log,
-		RetryAttempts: flagRetryAttempts,
-		RetryDelay:    flagRetryDelay,
-		Timeout:       flagTimeout,
-		ThreadsLimit:  flagServeThreads,
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	// settings store: valkey when an address is given, JSON file otherwise
+	settingsStore, err := openSettingsStore(ctx, flagValkeyAddr, flagDataDir)
+	if err != nil {
+		return err
+	}
+
+	settingsMgr, err := settings.NewManager(ctx, settingsStore, settings.Values{
 		AuthToken:     flagAuthToken,
+		Threads:       flagServeThreads,
+		MaxJobs:       flagMaxJobs,
+		Timeout:       flagTimeout,
+		RetryAttempts: flagRetryAttempts,
+		CacheMaxAge:   flagCacheMaxAge,
+	})
+	if err != nil {
+		return err
+	}
+	// executor reads its options through the settings manager so runtime
+	// changes on the settings page apply immediately
+	executor := jobs.NewExecutorFunc(func() jobs.ExecutorOptions {
+		v := settingsMgr.Values()
+		return jobs.ExecutorOptions{
+			DownloadsDir:  downloadsDir,
+			Logger:        log,
+			RetryAttempts: v.RetryAttempts,
+			RetryDelay:    flagRetryDelay,
+			Timeout:       v.Timeout,
+			ThreadsLimit:  v.Threads,
+			AuthToken:     v.AuthToken,
+		}
 	})
 
-	jobsFile := filepath.Join(flagDataDir, defaultJobsFile)
-	store, err := jobs.NewStore(jobs.StoreOpts{
-		Load: func() ([]*jobs.Job, error) {
+	// job store: valkey when configured (no JSON writes), file otherwise
+	jobStoreOpts := jobs.StoreOpts{Run: executor.Run}
+	if valkeyBacked {
+		jobStoreOpts.Load = func() ([]*jobs.Job, error) { return valkeyLoad(ctx) }
+		jobStoreOpts.Persist = func(list []*jobs.Job) error { return valkeySave(ctx, list) }
+	} else {
+		jobsFile := filepath.Join(flagDataDir, defaultJobsFile)
+		jobStoreOpts.Load = func() ([]*jobs.Job, error) {
 			data, err := os.ReadFile(jobsFile)
 			if errors.Is(err, os.ErrNotExist) {
 				return nil, nil
@@ -101,8 +135,8 @@ func runServe(cmd *cobra.Command, args []string) error {
 				return nil, err
 			}
 			return list, nil
-		},
-		Persist: func(list []*jobs.Job) error {
+		}
+		jobStoreOpts.Persist = func(list []*jobs.Job) error {
 			data, err := json.MarshalIndent(list, "", "  ")
 			if err != nil {
 				return err
@@ -112,16 +146,18 @@ func runServe(cmd *cobra.Command, args []string) error {
 				return err
 			}
 			return os.Rename(tmp, jobsFile)
-		},
-		Run:     executor.Run,
-		MaxConc: int(flagMaxJobs),
-	})
+		}
+	}
+
+	jobStoreOpts.MaxConc = int(settingsMgr.Values().MaxJobs)
+	store, err := jobs.NewStore(jobStoreOpts)
 	if err != nil {
 		return err
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-	defer stop()
+	// runtime max-jobs changes go through the store
+	settingsMgr.OnChange(func(v settings.Values) {
+		store.SetMaxConc(int(v.MaxJobs))
+	})
 
 	// jobs run under a detached context: SIGINT/SIGTERM must not cancel
 	// them mid-download (a canceled chapter would leave a partial cache
@@ -143,13 +179,11 @@ func runServe(cmd *cobra.Command, args []string) error {
 		RemoveJob: func(job *jobs.Job) error {
 			return removeJobFiles(downloadsDir, job)
 		},
-		CacheMaxAge: flagCacheMaxAge,
+		// settings are read live so edits on the settings page apply at once
+		Settings: settingsMgr,
 		PreviewOpts: webserver.PreviewOptions{
-			RetryAttempts: flagRetryAttempts,
-			RetryDelay:    flagRetryDelay,
-			Timeout:       flagTimeout,
-			AuthToken:     flagAuthToken,
-			DownloadsDir:  downloadsDir,
+			RetryDelay:   flagRetryDelay,
+			DownloadsDir: downloadsDir,
 		},
 	}, store)
 	if err != nil {
@@ -195,6 +229,58 @@ func runServe(cmd *cobra.Command, args []string) error {
 		}
 		return err
 	}
+}
+
+// valkeyBacked is true when the valkey address is configured; the job
+// store then persists to valkey instead of the JSON file.
+var valkeyBacked bool
+
+var (
+	valkeyClient  *redis.Client
+	valkeyJobsKey = "mangalibdownloader:jobs"
+)
+
+// openSettingsStore builds the settings store: valkey when addr is set,
+// a JSON file inside dataDir otherwise.
+func openSettingsStore(ctx context.Context, addr, dataDir string) (settings.Store, error) {
+	if addr == "" {
+		return settings.NewFileStore(filepath.Join(dataDir, "settings.json")), nil
+	}
+
+	client := redis.NewClient(&redis.Options{Addr: addr})
+	pingCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	if err := client.Ping(pingCtx).Err(); err != nil {
+		return nil, fmt.Errorf("connecting to valkey at %s: %w", addr, err)
+	}
+	valkeyClient = client
+	valkeyBacked = true
+	return settings.NewRedisStore(client), nil
+}
+
+// valkeyLoad reads the job list from valkey.
+func valkeyLoad(ctx context.Context) ([]*jobs.Job, error) {
+	data, err := valkeyClient.Get(ctx, valkeyJobsKey).Bytes()
+	if err != nil {
+		if err == redis.Nil {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var list []*jobs.Job
+	if err := json.Unmarshal(data, &list); err != nil {
+		return nil, err
+	}
+	return list, nil
+}
+
+// valkeySave writes the job list to valkey.
+func valkeySave(ctx context.Context, list []*jobs.Job) error {
+	data, err := json.Marshal(list)
+	if err != nil {
+		return err
+	}
+	return valkeyClient.Set(ctx, valkeyJobsKey, data, 0).Err()
 }
 
 // removeJobFiles deletes the CBZ files of a finished job from the downloads

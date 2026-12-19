@@ -34,7 +34,10 @@ button.danger{background:#c0392b}
 .chips.hidden{display:none}
 .toggle{font-size:.8rem}
 .err{color:#ff6b6b;font-size:.8rem;margin-top:.4rem}
-.progress-wrap{position:relative;height:18px;background:#2a2a2a;border-radius:9px;margin:.6rem 0;overflow:hidden}
+.progress-chName{font-size:.8rem;color:#8ec9ff;margin-top:.4rem}
+.progress-chName.done{color:#7fd8a0}
+.progress-bar.done{background:#27ae60}
+.progress-wrap{position:relative;height:18px;background:#2a2a2a;border-radius:9px;margin:.2rem 0 .4rem;overflow:hidden}
 .progress-bar{height:100%;background:#2980b9;border-radius:9px;transition:width .5s ease}
 .progress-label{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:.75rem;color:#eee}
 .empty{color:#888;padding:2rem;text-align:center}
@@ -73,8 +76,13 @@ let autoDl = {};
 function trackAutoDownload(g){
   const chapters = g.chapters||[];
   if (g.status === 'running'){
-    const doneNames = chapters.filter(c=>c.status === 'done').map(c=>c.name);
-    autoDl[g.url] = {done: doneNames};
+    // capture the already-done set only once, on the first render of the
+    // running job; re-capturing mid-run would absorb chapters completed
+    // by this very job and they would not be auto-downloaded
+    if (!autoDl[g.url]){
+      const doneNames = chapters.filter(c=>c.status === 'done').map(c=>c.name);
+      autoDl[g.url] = {done: doneNames};
+    }
     return;
   }
   const t = autoDl[g.url];
@@ -125,11 +133,35 @@ function chapterKey(name){
 }
 
 // compactChapters collapses consecutive chapters into ranges:
-// [Ch 3, Ch 4, Ch 15] -> "Ch 3–4, 15". Failed chapters are never merged
-// into a range; they get their own chip with the error in the tooltip.
+// [Ch 3, Ch 4, Ch 15] -> "Ch 3–4, 15". Failed and cleared chapters are
+// never merged into a range; they get their own chip. Cleared chapters
+// (file removed by cache cleanup) are also collapsed into a single
+// summary chip when there are many of them.
 function compactChapters(chapters){
   const eligible = chapters.filter(c=>chapterKey(c.name) !== null && c.status !== 'failed' && c.status !== 'cleared');
-  const others = chapters.filter(c=>!eligible.includes(c));
+
+  // cleared chapters: one summary chip if numerous, individual chips otherwise
+  const cleared = chapters.filter(c=>c.status === 'cleared');
+  const labels = [];
+  if (cleared.length > 4){
+    // group consecutive numbers into ranges: [1,2,5,6] -> "1–2, 5–6"
+    const nums = [...new Set(cleared.map(c=>chapterKey(c.name)).filter(k=>k!==null))].sort((a,b)=>a-b);
+    const parts = [];
+    let i = 0;
+    while (i < nums.length){
+      let j = i;
+      while (j+1 < nums.length && Math.abs(nums[j+1]-nums[j]-1) < 1e-9) j++;
+      parts.push(nums[i] === nums[j] ? String(nums[i]) : nums[i]+'–'+nums[j]);
+      i = j + 1;
+    }
+    labels.push('<span class="chip cleared" title="files deleted by cache cleanup — download again from the manga page">↺ Ch '+parts.join(', ')+' ('+cleared.length+')</span>');
+  } else {
+    for (const c of cleared){
+      labels.push('<span class="chip cleared" title="file deleted by cache cleanup — download again from the manga page">↺ '+esc(c.name)+'</span>');
+    }
+  }
+
+  const others = chapters.filter(c=>!eligible.includes(c) && c.status !== 'cleared');
 
   eligible.sort((a,b)=>chapterKey(a.name)-chapterKey(b.name));
 
@@ -147,7 +179,7 @@ function compactChapters(chapters){
     i = j;
   }
 
-  const labels = parts.map(p=>{
+  for (const p of parts){
     // resolve all chapters covered by this range label
     const rangeChapters = chapters.filter(c=>{
       const k = chapterKey(c.name);
@@ -155,14 +187,16 @@ function compactChapters(chapters){
     });
     const withFile = rangeChapters.filter(c=>c.file);
     if (!withFile.length) {
-      return '<span class="chip done">Ch '+p+'</span>';
+      labels.push('<span class="chip done">Ch '+p+'</span>');
+      continue;
     }
     // single chapter: direct download; multiple: download-all button
     if (withFile.length === 1){
-      return '<span class="chip done" title="'+esc(chipTitle(withFile[0]))+'">Ch '+p+downloadBtn(withFile[0])+'</span>';
+      labels.push('<span class="chip done" title="'+esc(chipTitle(withFile[0]))+'">Ch '+p+downloadBtn(withFile[0])+'</span>');
+      continue;
     }
-    return '<span class="chip done" title="'+withFile.length+' chapters">Ch '+p+downloadAllBtn(withFile)+'</span>';
-  });
+    labels.push('<span class="chip done" title="'+withFile.length+' chapters">Ch '+p+downloadAllBtn(withFile)+'</span>');
+  }
   for (const c of others){
     labels.push('<span class="'+chipClass(c)+'" title="'+esc(chipTitle(c))+'">'+esc(c.name)+downloadBtn(c)+'</span>');
   }
@@ -231,23 +265,54 @@ function renderManga(groups){
 
     const err = (g.errors||[]).map(e=>'<div class="err">'+esc(e)+'</div>').join('');
 
-    // progress bar over pages of in-progress chapters
+    // progress bars: one per chapter of the active job (finished chapters
+    // stay visible in green), plus an overall bar; hidden when the job ends
     let progress = '';
     if (g.status === 'running'){
       let done = 0, total = 0;
-      for (const c of (g.chapters||[])){
-        if (c.pages <= 0) continue; // page count not known yet
+      const bars = [];
+      // only chapters of the active job are shown; records of previous
+      // jobs (older job IDs or empty) must not leak into the bars
+      const activeChapters = (g.chapters||[]).filter(c=>!g.active_job_id || c.job === g.active_job_id);
+      for (const c of activeChapters){
+        const cTotal = c.pages > 0 ? c.pages : 0;
+        const cDone = Math.min(c.page_done, cTotal);
         if (c.status === 'done'){
-          done += c.pages;
-          total += c.pages;
+          // keep finished chapters on screen, filled green
+          if (cTotal > 0){
+            bars.push(
+              '<div class="progress-chName done">'+esc(c.name)+' ✓</div>'+
+              '<div class="progress-wrap"><div class="progress-bar done" style="width:100%"></div>'+
+              '<div class="progress-label">'+cTotal+' / '+cTotal+' pages</div></div>');
+          }
+        } else if (c.status === 'running' || c.status === 'pending'){
+          if (cTotal > 0){
+            const cPct = Math.round(cDone*100/cTotal);
+            bars.push(
+              '<div class="progress-chName">'+esc(c.name)+'</div>'+
+              '<div class="progress-wrap"><div class="progress-bar" style="width:'+cPct+'%"></div>'+
+              '<div class="progress-label">'+cDone+' / '+cTotal+' pages ('+cPct+'%)</div></div>');
+          } else {
+            // page count not known yet
+            bars.push(
+              '<div class="progress-chName">'+esc(c.name)+'</div>'+
+              '<div class="progress-wrap"><div class="progress-label">preparing…</div></div>');
+          }
+        }
+        if (cTotal <= 0) continue;
+        if (c.status === 'done'){
+          done += cTotal;
+          total += cTotal;
           continue;
         }
-        done += Math.min(c.page_done, c.pages);
-        total += c.pages;
+        done += cDone;
+        total += cTotal;
       }
+      if (bars.length) progress += bars.join('');
       if (total > 0){
         const pct = Math.round(done*100/total);
-        progress =
+        progress +=
+          '<div class="progress-chName">overall</div>'+
           '<div class="progress-wrap"><div class="progress-bar" style="width:'+pct+'%"></div>'+
           '<div class="progress-label">'+done+' / '+total+' pages ('+pct+'%)</div></div>';
       }

@@ -1,8 +1,8 @@
 services:
-  mangalib-downloader:
+  downloader:
     build: .
     ports:
-      - "8080:8080"
+      - "8081:8080"
     container_name: mangalib-downloader
     environment:
       # web UI password; leave empty to disable login entirely.
@@ -18,9 +18,22 @@ services:
       MD_CACHE_MAX_AGE: "${MD_CACHE_MAX_AGE:-24h}"
       # enable debug logging; e.g. MD_DEBUG=true docker compose up -d
       MD_DEBUG: "${MD_DEBUG:-false}"
+      # valkey address for tasks/history/settings storage; empty = JSON file fallback
+      MD_VALKEY_ADDR: "valkey:6379"
     volumes:
       - mangalib-data:/app/data
+    restart: unless-stopped
+    depends_on:
+      - valkey
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    container_name: mangalib-valkey
+    # internal network only; no ports are published to the host
+    volumes:
+      - valkey-data:/data
     restart: unless-stopped
 
 volumes:
   mangalib-data:
+  valkey-data:

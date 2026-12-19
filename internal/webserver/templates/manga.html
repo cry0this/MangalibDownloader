@@ -111,7 +111,7 @@ function render(m){
           '<button class="ghost" id="selectAll">Select all</button>'+
           '<button class="ghost" id="selectNone">None</button>'+
           '<button class="ghost" id="refresh">↻ Refresh chapters</button>'+
-          '<span>from chapter</span><input type="number" id="from" min="0" value="0" style="width:80px">'+
+          '<span>from chapter</span><input type="number" id="from" min="0" value="0" title="1-based chapter number: everything from this chapter onwards is selected" style="width:80px">'+
           '<button id="download">Download selected</button>'+
         '</div>'+
         '<div class="status-line" id="statusLine"></div>'+
@@ -184,10 +184,12 @@ function render(m){
     const $status = document.getElementById('statusLine');
 
     // checkboxes alone select exactly the checked chapters;
-    // "from chapter N > 0" additionally means everything from N onwards
+    // "from chapter N" additionally means everything from chapter N
+    // onwards; the counter holds 1-based chapter numbers, so convert to
+    // the 0-based array index here
     const set = new Set(selected);
     if (from > 0) {
-      for (let i=from;i<chapters.length;i++) set.add(i);
+      for (let i=from-1;i<chapters.length;i++) set.add(i);
     }
     const indices = Array.from(set).sort((a,b)=>a-b);
     if (!indices.length){ $status.textContent='Select at least one chapter'; return; }
