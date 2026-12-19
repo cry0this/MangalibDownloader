@@ -2,7 +2,7 @@ services:
   downloader:
     build: .
     ports:
-      - "8081:8080"
+      - "8080:8080"
     container_name: mangalib-downloader
     environment:
       # web UI password; leave empty to disable login entirely.
