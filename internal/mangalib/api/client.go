@@ -3,15 +3,14 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 	"time"
 
-	"github.com/avast/retry-go/v4"
 	"github.com/sirupsen/logrus"
+
+	"github.com/cry0this/MangalibDownloader/internal/httpretry"
 )
 
 const (
@@ -31,20 +30,18 @@ type ClientOpts struct {
 }
 
 type Client struct {
-	logger        logrus.FieldLogger
-	retryDelay    time.Duration
-	retryAttempts uint
-	timeout       time.Duration
-	authToken     string
+	logger    logrus.FieldLogger
+	http      *httpretry.Client
+	timeout   time.Duration
+	authToken string
 }
 
 func NewClient(opts ClientOpts) *Client {
 	return &Client{
-		logger:        opts.Logger.WithField("namespace", fmt.Sprintf("%s.Client", namespace)),
-		retryDelay:    time.Duration(opts.RetryDelay) * time.Millisecond,
-		retryAttempts: opts.RetryAttempts,
-		timeout:       time.Duration(opts.Timeout) * time.Second,
-		authToken:     opts.AuthToken,
+		logger:    opts.Logger.WithField("namespace", fmt.Sprintf("%s.Client", namespace)),
+		http:      httpretry.NewClient(httpretry.ClientOpts{RetryAttempts: opts.RetryAttempts, RetryDelay: time.Duration(opts.RetryDelay) * time.Millisecond, Logger: opts.Logger}),
+		timeout:   time.Duration(opts.Timeout) * time.Second,
+		authToken: opts.AuthToken,
 	}
 }
 
@@ -61,7 +58,7 @@ func (c *Client) GetManga(ctx context.Context, slug string) (Manga, error) {
 
 	resp := MangaResponse{}
 
-	if err := fetchData(ctx, &resp, req, c.retryAttempts, c.retryDelay, c.timeout, c.logger); err != nil {
+	if err := c.fetchData(ctx, &resp, req); err != nil {
 		return Manga{}, err
 	}
 
@@ -77,7 +74,7 @@ func (c *Client) GetChapters(ctx context.Context, slugURL string) ([]Chapter, er
 	}
 
 	resp := ChaptersResponse{}
-	if err := fetchData(ctx, &resp, req, c.retryAttempts, c.retryDelay, c.timeout, c.logger); err != nil {
+	if err := c.fetchData(ctx, &resp, req); err != nil {
 		return nil, err
 	}
 
@@ -96,7 +93,7 @@ func (c *Client) GetImageServers(ctx context.Context) ([]ImageServer, error) {
 	}
 
 	resp := ImageServersResponse{}
-	if err := fetchData(ctx, &resp, req, c.retryAttempts, c.retryDelay, c.timeout, c.logger); err != nil {
+	if err := c.fetchData(ctx, &resp, req); err != nil {
 		return nil, err
 	}
 
@@ -117,7 +114,7 @@ func (c *Client) GetChapterPages(ctx context.Context, slugURL string, chapter Ch
 	}
 
 	resp := ChapterPagesResponse{}
-	if err := fetchData(ctx, &resp, req, c.retryAttempts, c.retryDelay, c.timeout, c.logger); err != nil {
+	if err := c.fetchData(ctx, &resp, req); err != nil {
 		return ChapterPages{}, err
 	}
 
@@ -155,53 +152,10 @@ func (c *Client) buildRequest(path string, queryParams map[string]string) (*http
 	return req, nil
 }
 
-func fetchData[T any](ctx context.Context, data *T, req *http.Request, retryAttempts uint, retryDelay time.Duration, timeout time.Duration, logger logrus.FieldLogger) error {
-	logger.WithField("url", req.URL.String()).Debug("fetching data")
+func (c *Client) fetchData(ctx context.Context, data any, req *http.Request) error {
+	c.logger.WithField("url", req.URL.String()).Debug("fetching data")
 
-	var body []byte
-
-	err := retry.Do(
-		func() error {
-			c, cancel := context.WithTimeout(ctx, timeout)
-			defer cancel()
-
-			r := req.WithContext(c)
-
-			resp, err := http.DefaultClient.Do(r)
-			if err != nil {
-				return err
-			}
-
-			defer resp.Body.Close()
-			if resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("status code: %d", resp.StatusCode)
-			}
-
-			body, err = io.ReadAll(resp.Body)
-			if err != nil {
-				return err
-			}
-
-			return nil
-		},
-		retry.Attempts(retryAttempts),
-		retry.Delay(retryDelay),
-		retry.LastErrorOnly(true),
-		retry.OnRetry(func(n uint, err error) {
-			log := logger.WithFields(logrus.Fields{
-				"attempt": n + 1,
-				"url":     req.URL.String(),
-			})
-
-			if errors.Is(err, context.DeadlineExceeded) {
-				log.Warn("request timed out")
-				return
-			}
-
-			log.WithError(err).Warn("failed to fetch data, will retry")
-		}),
-	)
-
+	_, body, err := c.http.Do(ctx, c.timeout, req)
 	if err != nil {
 		return err
 	}

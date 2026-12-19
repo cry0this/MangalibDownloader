@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mangalib Downloader — Settings</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:1rem}
+a{color:#4a7dff}
+.note{background:#1c1c1c;padding:1rem;border-radius:8px;max-width:600px}
+code{background:#2a2a2a;padding:.1rem .3rem;border-radius:3px}
+</style>
+</head>
+<body>
+<h1>Settings</h1>
+<p><a href="/">← Back to jobs</a></p>
+<div class="note">
+<p>Runtime settings (threads, retry attempts, timeout, auth token) are configured
+via environment variables or the <code>-settings</code> flags of the <code>serve</code> command:</p>
+<ul>
+<li><code>MD_THREADS</code> — concurrent page downloads per chapter</li>
+<li><code>MD_RETRY_ATTEMPTS</code>, <code>MD_RETRY_DELAY</code> — request retry policy</li>
+<li><code>MD_TIMEOUT</code> — per-request timeout in seconds</li>
+<li><code>MD_AUTH_TOKEN</code> — mangalib auth token (for restricted chapters)</li>
+<li><code>MD_PASSWORD</code> — web UI password (empty disables auth)</li>
+<li><code>MD_DOWNLOADS_DIR</code> — download destination</li>
+</ul>
+<p>Settings are read at startup; restart the container/service after changes.</p>
+</div>
+</body>
+</html>

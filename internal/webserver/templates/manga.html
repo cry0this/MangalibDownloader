@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mangalib Downloader — Manga</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:1rem}
+a{color:#4a7dff}
+.wrap{display:flex;gap:1.5rem;flex-wrap:wrap;max-width:1000px}
+.cover{flex:0 0 220px}
+.cover img{width:220px;border-radius:8px;background:#2a2a2a}
+.info{flex:1;min-width:300px}
+h1{margin:.2rem 0}
+.sub{color:#aaa;font-size:.9rem;margin-bottom:1rem}
+.controls{display:flex;gap:.5rem;align-items:center;margin:1rem 0;flex-wrap:wrap}
+input,button,select{padding:.5rem;background:#2a2a2a;border:1px solid #444;color:#eee;border-radius:4px}
+button{cursor:pointer;background:#4a7dff;border:0;color:#fff}
+button.ghost{background:#2a2a2a;border:1px solid #444}
+.chapters{max-height:60vh;overflow:auto;border:1px solid #333;border-radius:8px}
+.chapters label{display:flex;gap:.6rem;align-items:center;padding:.4rem .8rem;border-bottom:1px solid #2a2a2a;cursor:pointer;font-size:.9rem}
+.chapters label:hover{background:#1c1c1c}
+.chapters label.downloaded{color:#4caf7d;background:#16241b}
+.chapters label.cleared{color:#888}
+.chapters input{width:auto}
+.empty{color:#888;padding:1rem}
+.status-line{margin:.8rem 0;font-size:.9rem;color:#aaa}
+.err{color:#ff6b6b}
+</style>
+</head>
+<body>
+<p><a href="/">← Back to jobs</a></p>
+<div id="content"><p class="empty">Loading…</p></div>
+
+<script>
+const params = new URLSearchParams(location.search);
+const url = params.get('url') || '';
+const $content = document.getElementById('content');
+
+function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
+
+async function load(){
+  if (!url){ $content.innerHTML='<p class="empty">No URL provided.</p>'; return; }
+  try {
+    const r = await fetch('/api/manga/preview?url='+encodeURIComponent(url));
+    if (!r.ok) throw new Error(await r.text());
+    render(await r.json());
+  } catch(e){
+    $content.innerHTML='<p class="err">Failed to load manga: '+esc(e.message)+'</p>';
+  }
+}
+
+// chapters is module-level so the refresh handler can replace it
+let chapters = [];
+let branches = [];
+
+// selectedBranch is the active translation; 0 = all chapters
+let selectedBranch = 0;
+
+// visibleChapters returns chapters for the selected translation.
+// Indices refer to the original chapters array.
+function visibleChapters(){
+  if (!selectedBranch) return chapters.map((c,i)=>({c,i}));
+  return chapters
+    .map((c,i)=>({c,i}))
+    .filter(x=>(x.c.branch_ids||[]).includes(selectedBranch));
+}
+
+// renderChapters rebuilds the chapter list for the selected translation;
+// preselect marks chapters from the given set as checked (used after
+// refresh to highlight new ones). Already downloaded chapters are shown
+// with a check mark but remain selectable so they can be re-downloaded.
+function renderChapters(preselect){
+  const $ch = document.getElementById('chapters');
+  let rows = visibleChapters().map(({c,i})=>{
+    const label = 'Vol '+esc(c.volume)+' · Ch '+esc(c.number)+(c.name?' — '+esc(c.name):'');
+    if (c.downloaded){
+      return '<label class="downloaded" title="already downloaded"><input type="checkbox" value="'+i+'" disabled> ✓ '+label+'</label>';
+    }
+    if (c.cleared){
+      return '<label class="cleared" title="downloaded before, file removed by cache cleanup"><input type="checkbox" value="'+i+'"> ↺ '+label+'</label>';
+    }
+    return '<label><input type="checkbox" value="'+i+'"'+(preselect&&preselect.has(c.index)?' checked':'')+'> '+label+'</label>';
+  }).join('');
+  if (!rows) rows = '<div class="empty">No chapters found for this translation</div>';
+  $ch.innerHTML = rows;
+}
+
+function render(m){
+  const title = [m.rus_name, m.name].filter(Boolean).join(' / ') || 'Unknown';
+  chapters = m.chapters || [];
+
+  // translation team selector; hidden for single-team manga
+  let branchSel = '';
+  branches = m.branches || [];
+  if (branches.length > 1){
+    const opts = branches.map(b=>
+      '<option value="'+b.branch_id+'">'+esc(b.team_name)+' ('+b.chapter_count+' ch)</option>'
+    ).join('');
+    branchSel = '<div class="controls"><span>Translation</span><select id="branch">'+opts+'</select></div>';
+  }
+
+  $content.innerHTML =
+    '<div class="wrap">'+
+      '<div class="cover">'+(m.cover_url?'<img src="'+esc(m.cover_url)+'" alt="cover">':'')+'</div>'+
+      '<div class="info">'+
+        '<h1>'+esc(title)+'</h1>'+
+        '<div class="sub">'+esc(m.status||'')+' · <a href="'+esc(url)+'" target="_blank">mangalib.me</a></div>'+
+        branchSel+
+        '<div class="controls">'+
+          '<button class="ghost" id="selectAll">Select all</button>'+
+          '<button class="ghost" id="selectNone">None</button>'+
+          '<button class="ghost" id="refresh">↻ Refresh chapters</button>'+
+          '<span>from chapter</span><input type="number" id="from" min="0" value="0" style="width:80px">'+
+          '<button id="download">Download selected</button>'+
+        '</div>'+
+        '<div class="status-line" id="statusLine"></div>'+
+        '<div class="chapters" id="chapters"></div>'+
+      '</div>'+
+    '</div>';
+
+  renderChapters(null);
+
+  // re-render the chapter list when the translation changes;
+  // downloaded status is per-team, so refetch the preview
+  const branchEl = document.getElementById('branch');
+  if (branchEl){
+    branchEl.onchange = async () => {
+      selectedBranch = parseInt(branchEl.value)||0;
+      const $status = document.getElementById('statusLine');
+      $status.textContent = 'Loading…';
+      try {
+        const r = await fetch('/api/manga/preview?url='+encodeURIComponent(url)+'&branch_id='+selectedBranch);
+        if (!r.ok) throw new Error(await r.text());
+        const fresh = await r.json();
+        chapters = fresh.chapters;
+        branches = fresh.branches || branches;
+        renderChapters(null);
+        $status.textContent = '';
+      } catch(e){
+        $status.innerHTML='<span class="err">Failed: '+esc(e.message)+'</span>';
+      }
+    };
+  }
+
+  const boxes = () => Array.from(document.querySelectorAll('#chapters input:checked'));
+
+  // already downloaded (not cleared) chapters are disabled, so "Select
+  // all" must skip them
+  const selectableBoxes = () =>
+    Array.from(document.querySelectorAll('#chapters input:not(:disabled)'));
+  document.getElementById('selectAll').onclick = () =>
+    selectableBoxes().forEach(b=>b.checked=true);
+  document.getElementById('selectNone').onclick = () =>
+    document.querySelectorAll('#chapters input').forEach(b=>b.checked=false);
+
+  // refresh the chapter list in place and preselect chapters that were
+  // not present before (newly released ones)
+  document.getElementById('refresh').onclick = async () => {
+    const $status = document.getElementById('statusLine');
+    $status.textContent = 'Refreshing…';
+    try {
+      const r = await fetch('/api/manga/preview?url='+encodeURIComponent(url));
+      if (!r.ok) throw new Error(await r.text());
+      const fresh = await r.json();
+
+      const known = new Set(chapters.map(c=>c.index));
+      const newOnes = new Set(fresh.chapters.filter(c=>!known.has(c.index)).map(c=>c.index));
+
+      chapters = fresh.chapters;
+      branches = fresh.branches || branches;
+      renderChapters(newOnes);
+      $status.textContent = newOnes.size
+        ? newOnes.size+' new chapter(s) selected'
+        : 'No new chapters';
+    } catch(e){
+      $status.innerHTML='<span class="err">Refresh failed: '+esc(e.message)+'</span>';
+    }
+  };
+
+  document.getElementById('download').onclick = async () => {
+    const from = parseInt(document.getElementById('from').value)||0;
+    const selected = boxes().map(b=>parseInt(b.value)).sort((a,b)=>a-b);
+    const $status = document.getElementById('statusLine');
+
+    // checkboxes alone select exactly the checked chapters;
+    // "from chapter N > 0" additionally means everything from N onwards
+    const set = new Set(selected);
+    if (from > 0) {
+      for (let i=from;i<chapters.length;i++) set.add(i);
+    }
+    const indices = Array.from(set).sort((a,b)=>a-b);
+    if (!indices.length){ $status.textContent='Select at least one chapter'; return; }
+
+    // split into contiguous ranges; each range becomes one job
+    const ranges = [];
+    let start = indices[0], prev = indices[0];
+    for (let i=1;i<indices.length;i++){
+      if (indices[i] !== prev+1){
+        ranges.push([start, prev]);
+        start = indices[i];
+      }
+      prev = indices[i];
+    }
+    ranges.push([start, prev]);
+
+    for (const [lo, hi] of ranges){
+      $status.textContent = 'Queueing…';
+      // re-download chapters that are already on disk
+      const force = indices.some(i=>chapters[i].downloaded);
+      const branchEl = document.getElementById('branch');
+      const branchID = branchEl ? parseInt(branchEl.value)||0 : 0;
+      const r = await fetch('/api/jobs',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({url:url, from_chapter:lo, count:hi-lo+1, branch_id:branchID, force:force})});
+      if (!r.ok){ $status.innerHTML='<span class="err">'+esc(await r.text())+'</span>'; return; }
+    }
+    location.href='/';
+  };
+}
+
+load();
+</script>
+</body>
+</html>

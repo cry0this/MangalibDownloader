@@ -1,0 +1,338 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mangalib Downloader</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#111;color:#eee;margin:0;padding:1rem}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:1rem}
+a{color:#4a7dff}
+form.add{display:flex;gap:.5rem;margin-bottom:1rem;flex-wrap:wrap}
+input,button{padding:.5rem;background:#2a2a2a;border:1px solid #444;color:#eee;border-radius:4px}
+button{cursor:pointer;background:#4a7dff;border:0;color:#fff}
+button.small{padding:.2rem .6rem;font-size:.8rem}
+button.ghost{background:#2a2a2a;border:1px solid #444}
+button.danger{background:#c0392b}
+.manga{background:#1c1c1c;border-radius:8px;padding:1rem;margin-bottom:1rem}
+.manga-head{display:flex;justify-content:space-between;align-items:center;gap:1rem;flex-wrap:wrap}
+.manga-title{font-weight:600}
+.manga-meta{color:#888;font-size:.8rem;margin-top:.2rem}
+.status{padding:.1rem .5rem;border-radius:10px;font-size:.8rem}
+.status.running{background:#2980b9}
+.status.done{background:#27ae60}
+.status.failed{background:#c0392b}
+.status.cleared{background:#555}
+.chips{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.7rem}
+.chip{background:#2a2a2a;border:1px solid #3a3a3a;border-radius:12px;padding:.15rem .6rem;font-size:.8rem;color:#ccc}
+.chip.done{border-color:#27ae60;color:#7fd8a0}
+.chip.cleared{border-color:#666;color:#888;border-style:dashed}
+.chip.failed{border-color:#c0392b;color:#ff9a8d}
+.chip.running{border-color:#2980b9;color:#8ec9ff}
+.chip .dl{color:#7fd8a0;text-decoration:none;margin-left:.3rem;font-weight:700}
+.chip .dl:hover{color:#aef0c4}
+.chips.hidden{display:none}
+.toggle{font-size:.8rem}
+.err{color:#ff6b6b;font-size:.8rem;margin-top:.4rem}
+.progress-wrap{position:relative;height:18px;background:#2a2a2a;border-radius:9px;margin:.6rem 0;overflow:hidden}
+.progress-bar{height:100%;background:#2980b9;border-radius:9px;transition:width .5s ease}
+.progress-label{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:.75rem;color:#eee}
+.empty{color:#888;padding:2rem;text-align:center}
+</style>
+</head>
+<body>
+<header>
+<h1>Mangalib Downloader</h1>
+<nav><a href="/settings">Settings</a>{{if .AuthOn}} · <a href="/logout">Logout</a>{{end}}</nav>
+</header>
+
+<form class="add" id="addForm">
+<input type="url" id="url" placeholder="https://mangalib.me/ru/manga/..." required style="flex:1;min-width:300px">
+<button type="submit">Open manga page</button>
+<button type="button" class="small ghost" id="cleanupBtn" title="delete CBZ files and history of finished downloads older than the cache age">Clear cache</button>
+</form>
+
+<div id="mangaList"><p class="empty">No downloads yet</p></div>
+
+<script>
+const $list = document.getElementById('mangaList');
+
+function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
+
+// last rendered snapshot; skip DOM rebuilds when nothing changed so
+// buttons stay clickable
+let lastJson = '';
+
+// auto-download: manga being downloaded and the chapter names that were
+// already done when the job started, so newly finished chapters can be
+// fetched into the browser when the job completes
+let autoDl = {};
+
+// trackAutoDownload starts tracking a running job and triggers the browser
+// downloads of chapters completed by this job once it finishes (once each).
+function trackAutoDownload(g){
+  const chapters = g.chapters||[];
+  if (g.status === 'running'){
+    const doneNames = chapters.filter(c=>c.status === 'done').map(c=>c.name);
+    autoDl[g.url] = {done: doneNames};
+    return;
+  }
+  const t = autoDl[g.url];
+  if (!t) return;
+  delete autoDl[g.url];
+  // chapters done now but not done at start = completed by this job
+  const urls = chapters
+    .filter(c=>c.status === 'done' && c.file && t.done.indexOf(c.name) === -1)
+    .map(c=>'/files/'+c.file.split('/').map(encodeURIComponent).join('/'));
+  if (urls.length) setTimeout(()=>dlUrls(urls), 500);
+  return urls.length;
+}
+
+// dlUrls downloads a list of CBZ URLs one by one.
+function dlUrls(urls){
+  urls.forEach((u,i)=>setTimeout(()=>{
+    const a=document.createElement('a');a.href=u;a.download='';
+    document.body.appendChild(a);a.click();a.remove();
+  }, i*400));
+}
+
+function chipClass(c){
+  if (c.status === 'done') return 'chip done';
+  if (c.status === 'cleared') return 'chip cleared';
+  if (c.status === 'failed') return 'chip failed';
+  return 'chip running';
+}
+
+// chipTitle builds a tooltip for a chapter chip.
+function chipTitle(c){
+  if (c.status === 'failed' && c.error) return c.error;
+  if (c.status === 'cleared') return 'file deleted by cache cleanup — download again from the manga page';
+  return c.updated_at || '';
+}
+
+// downloadBtn returns a download button for a chapter that has a CBZ file.
+function downloadBtn(c){
+  if (!c.file) return '';
+  const url = '/files/' + c.file.split('/').map(encodeURIComponent).join('/');
+  return ' <a class="dl" href="'+url+'" title="download CBZ" onclick="event.stopPropagation()">⬇</a>';
+}
+
+// chapterKey extracts the numeric chapter from a name like
+// "Vol 1 - Ch 17" or falls back to the whole name.
+function chapterKey(name){
+  const m = name.match(/Ch\s+([0-9.]+)/);
+  return m ? parseFloat(m[1]) : null;
+}
+
+// compactChapters collapses consecutive chapters into ranges:
+// [Ch 3, Ch 4, Ch 15] -> "Ch 3–4, 15". Failed chapters are never merged
+// into a range; they get their own chip with the error in the tooltip.
+function compactChapters(chapters){
+  const eligible = chapters.filter(c=>chapterKey(c.name) !== null && c.status !== 'failed' && c.status !== 'cleared');
+  const others = chapters.filter(c=>!eligible.includes(c));
+
+  eligible.sort((a,b)=>chapterKey(a.name)-chapterKey(b.name));
+
+  const parts = [];
+  let i = 0;
+  while (i < eligible.length){
+    const start = chapterKey(eligible[i].name);
+    let end = start;
+    let j = i + 1;
+    while (j < eligible.length && Math.abs(chapterKey(eligible[j].name) - end - 1) < 1e-9){
+      end = chapterKey(eligible[j].name);
+      j++;
+    }
+    parts.push(start === end ? String(start) : start+'–'+end);
+    i = j;
+  }
+
+  const labels = parts.map(p=>{
+    // resolve all chapters covered by this range label
+    const rangeChapters = chapters.filter(c=>{
+      const k = chapterKey(c.name);
+      return k !== null && c.status !== 'failed' && c.status !== 'cleared' && inRange(p, k);
+    });
+    const withFile = rangeChapters.filter(c=>c.file);
+    if (!withFile.length) {
+      return '<span class="chip done">Ch '+p+'</span>';
+    }
+    // single chapter: direct download; multiple: download-all button
+    if (withFile.length === 1){
+      return '<span class="chip done" title="'+esc(chipTitle(withFile[0]))+'">Ch '+p+downloadBtn(withFile[0])+'</span>';
+    }
+    return '<span class="chip done" title="'+withFile.length+' chapters">Ch '+p+downloadAllBtn(withFile)+'</span>';
+  });
+  for (const c of others){
+    labels.push('<span class="'+chipClass(c)+'" title="'+esc(chipTitle(c))+'">'+esc(c.name)+downloadBtn(c)+'</span>');
+  }
+  return labels;
+}
+
+// inRange reports whether a chapter key falls inside a range label like
+// "3" or "3–4".
+function inRange(label, key){
+  if (label.indexOf('–') === -1) return String(key) === label;
+  const [a,b] = label.split('–').map(Number);
+  return key >= a && key <= b;
+}
+
+// downloadAllBtn returns a button that downloads all chapters in a range
+// by opening each file in sequence.
+function downloadAllBtn(chapters){
+  const urls = chapters.map(c=>'/files/'+c.file.split('/').map(encodeURIComponent).join('/'));
+  const id = 'da_'+Math.random().toString(36).slice(2);
+  // store urls for the click handler
+  window.__dlAll = window.__dlAll || {};
+  window.__dlAll[id] = urls;
+  return ' <a class="dl" href="#" title="download all '+chapters.length+'" onclick="dlAll(\''+id+'\');return false">⬇×'+chapters.length+'</a>';
+}
+
+// dlAll triggers sequential downloads for a stored list of URLs.
+function dlAll(id){
+  const urls = (window.__dlAll||{})[id] || [];
+  urls.forEach((u,i)=>setTimeout(()=>{const a=document.createElement('a');a.href=u;a.download='';document.body.appendChild(a);a.click();a.remove();}, i*400));
+}
+
+function renderManga(groups){
+  const json = JSON.stringify(groups);
+  if (json === lastJson) return;
+  lastJson = json;
+
+  if (!groups.length){
+    $list.innerHTML = '<p class="empty">No downloads yet</p>';
+    return;
+  }
+
+  $list.innerHTML = groups.map(g=>{
+    // start auto-download after the DOM is rebuilt, not during render
+    setTimeout(()=>trackAutoDownload(g), 0);
+    const title = g.manga_name || g.url;
+    // a manga with failed chapters is not fully downloaded
+    const hasFailed = (g.chapters||[]).some(c=>c.status === 'failed') || (g.errors||[]).length > 0;
+    // chapters cleared by cache cleanup are not "downloaded" anymore
+    const allCleared = (g.chapters||[]).length > 0 &&
+      (g.chapters||[]).every(c=>c.status === 'cleared' || c.status === 'failed');
+    let status;
+    if (g.status === 'running'){
+      status = '<span class="status running">downloading…</span>';
+    } else if (hasFailed){
+      status = '<span class="status failed">has errors</span>';
+    } else if (allCleared){
+      status = '<span class="status cleared">cache cleared</span>';
+    } else {
+      status = '<span class="status done">downloaded</span>';
+    }
+
+    const chips = compactChapters(g.chapters||[]).join('');
+    const allChips = (g.chapters||[]).map(c=>
+      '<span class="'+chipClass(c)+'" title="'+esc(chipTitle(c))+'">'+esc(c.name)+downloadBtn(c)+'</span>'
+    ).join('');
+
+    const err = (g.errors||[]).map(e=>'<div class="err">'+esc(e)+'</div>').join('');
+
+    // progress bar over pages of in-progress chapters
+    let progress = '';
+    if (g.status === 'running'){
+      let done = 0, total = 0;
+      for (const c of (g.chapters||[])){
+        if (c.pages <= 0) continue; // page count not known yet
+        if (c.status === 'done'){
+          done += c.pages;
+          total += c.pages;
+          continue;
+        }
+        done += Math.min(c.page_done, c.pages);
+        total += c.pages;
+      }
+      if (total > 0){
+        const pct = Math.round(done*100/total);
+        progress =
+          '<div class="progress-wrap"><div class="progress-bar" style="width:'+pct+'%"></div>'+
+          '<div class="progress-label">'+done+' / '+total+' pages ('+pct+'%)</div></div>';
+      }
+    }
+
+    const count = (g.chapters||[]).length;
+    const toggle = count > 4
+      ? ' <a href="#" class="toggle" data-target="tg_'+gid(g)+'">show all ('+count+')</a>'
+      : '';
+
+    const actions =
+      '<button class="small ghost" onclick="moreChapters(\''+g.url.replace(/\\/g,"\\\\").replace(/'/g,"\\'")+'\')">More chapters</button> ';
+
+    return '<div class="manga">'+
+      '<div class="manga-head"><div>'+
+        '<div class="manga-title">'+esc(title)+'</div>'+
+        '<div class="manga-meta"><a href="'+esc(g.url)+'" target="_blank">mangalib.me</a> · updated '+new Date(g.updated_at).toLocaleString()+'</div>'+
+      '</div><div>'+status+' '+actions+toggle+'</div></div>'+
+      err+
+      progress+
+      '<div class="chips">'+chips+'</div>'+
+      (count > 4 ? '<div class="chips hidden" id="tg_'+gid(g)+'">'+allChips+'</div>' : '')+
+    '</div>';
+  }).join('');
+
+  // wire show-all toggles
+  $list.querySelectorAll('.toggle').forEach(a=>{
+    a.onclick = e => {
+      e.preventDefault();
+      const el = document.getElementById(a.dataset.target);
+      const hidden = el.classList.toggle('hidden');
+      a.textContent = hidden ? 'show all' : 'hide';
+    };
+  });
+}
+
+function gid(g){
+  return g.url.replace(/[^a-zA-Z0-9]/g,'').slice(-12);
+}
+
+function moreChapters(url){
+  location.href='/manga?url='+encodeURIComponent(url);
+}
+
+async function refresh(){
+  const r = await fetch('/api/jobs',{headers:{'Accept':'application/json'}});
+  if (r.status===401){location='/login';return}
+  renderManga(await r.json());
+}
+
+document.getElementById('addForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  location.href='/manga?url='+encodeURIComponent(document.getElementById('url').value);
+});
+
+// formatAge renders a duration in seconds as an unambiguous human label
+function formatAge(sec){
+  if (sec % 86400 === 0){ const d=sec/86400; return d+' '+(d===1?'день':'дн.'); }
+  if (sec % 3600 === 0){ const h=sec/3600; return h+' час'+(h===1?'':(h<5?'а':'ов')); }
+  if (sec % 60 === 0){ const m=sec/60; return m+' мин.'; }
+  return sec+' сек.';
+}
+
+const $cleanup = document.getElementById('cleanupBtn');
+const cacheAgeLabel = formatAge({{.CacheMaxAgeSec}});
+$cleanup.textContent = 'Clear cache ('+cacheAgeLabel+'+)';
+
+$cleanup.addEventListener('click',async ()=>{
+  if (!confirm('Удалить файлы загрузок старше '+cacheAgeLabel+'? История сохранится, главы можно будет скачать заново.')) return;
+  $cleanup.disabled = true;
+  try {
+    const r = await fetch('/api/cache/cleanup', {method:'POST'});
+    const data = await r.json();
+    $cleanup.textContent = 'Очищено глав: ' + (data.chapters||0);
+  } catch(e) {
+    $cleanup.textContent = 'Ошибка';
+  }
+  setTimeout(()=>{$cleanup.disabled=false;$cleanup.textContent='Clear cache ('+cacheAgeLabel+'+)';refresh();}, 3000);
+});
+
+// live updates via SSE
+const es = new EventSource('/api/events');
+es.onmessage = e => renderManga(JSON.parse(e.data));
+
+refresh();
+</script>
+</body>
+</html>

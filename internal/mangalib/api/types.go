@@ -1,17 +1,36 @@
 package api
 
+import (
+	"fmt"
+	"strings"
+)
+
 type MangaResponse struct {
 	Data Manga `json:"data"`
 	Meta any   `json:"meta,omitempty"`
 }
 
 type Manga struct {
-	ID      int64  `json:"id"`
-	Name    string `json:"name"`
-	RusName string `json:"rus_name"`
-	Slug    string `json:"slug"`
-	SlugURL string `json:"slug_url"`
-	Teams   []Team `json:"teams"`
+	ID      int64       `json:"id"`
+	Name    string      `json:"name"`
+	RusName string      `json:"rus_name"`
+	Slug    string      `json:"slug"`
+	SlugURL string      `json:"slug_url"`
+	Status  MangaStatus `json:"status"`
+	Cover   Cover       `json:"cover"`
+	Teams   []Team      `json:"teams"`
+}
+
+// MangaStatus is the serialized release status object.
+type MangaStatus struct {
+	ID    int    `json:"id"`
+	Label string `json:"label"`
+}
+
+// Cover holds mangalib image server URLs for the manga cover.
+type Cover struct {
+	Thumbnail string `json:"thumbnail"`
+	Default   string `json:"default"`
 }
 
 type Team struct {
@@ -40,6 +59,31 @@ type Chapter struct {
 type Branch struct {
 	ID       int   `json:"id"`
 	BranchID int64 `json:"branch_id"`
+}
+
+// ChapterFileName builds the CBZ file name for a chapter:
+// "Vol <volume> - Ch <number>[- <name>]", sanitized for the filesystem.
+func ChapterFileName(c Chapter) string {
+	name := fmt.Sprintf("Vol %s - Ch %s", c.Volume, c.Number)
+	if c.Name != "" {
+		name += " - " + c.Name
+	}
+	return sanitizeFileName(name)
+}
+
+// sanitizeFileName removes characters that are illegal or problematic in
+// file names across platforms.
+func sanitizeFileName(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch r {
+		case '/', '\\', ':', '*', '?', '"', '<', '>', '|':
+			b.WriteRune('_')
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
 
 type ImageServersResponse struct {

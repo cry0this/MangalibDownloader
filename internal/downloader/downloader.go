@@ -2,17 +2,18 @@ package downloader
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"io"
 	"mime"
 	"net/http"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
-	"github.com/avast/retry-go/v4"
 	"github.com/schollz/progressbar/v3"
 	"github.com/sirupsen/logrus"
+
+	"github.com/cry0this/MangalibDownloader/internal/httpretry"
 )
 
 const (
@@ -21,61 +22,82 @@ const (
 	namespace = "mangalib.downloader"
 )
 
+// extensionByContentType maps image content types to file extensions.
+// mime.ExtensionsByType is unreliable here: it can return nil (panic on index)
+// and often returns several extensions for a single type.
+var extensionByContentType = map[string]string{
+	"image/jpeg": ".jpg",
+	"image/jpg":  ".jpg",
+	"image/png":  ".png",
+	"image/gif":  ".gif",
+	"image/webp": ".webp",
+	"image/avif": ".avif",
+	"image/bmp":  ".bmp",
+}
+
 type DownloaderOpts struct {
 	Logger        logrus.FieldLogger
 	RetryDelay    uint
 	RetryAttempts uint
 	Timeout       uint
 	ThreadsLimit  uint
-	AuthToken     string
+	// ShowProgress enables the terminal progress bar. The web server
+	// leaves it off so its stdout stays clean for docker logs.
+	ShowProgress bool
 }
 
 type Downloader struct {
-	logger        logrus.FieldLogger
-	retryDelay    time.Duration
-	retryAttempts uint
-	timeout       time.Duration
-	threadsLimit  uint
-	authToken     string
+	logger       logrus.FieldLogger
+	http         *httpretry.Client
+	timeout      time.Duration
+	threadsLimit uint
+	showProgress bool
 }
 
 func NewDownloader(opts DownloaderOpts) *Downloader {
 	return &Downloader{
-		logger:        opts.Logger.WithField("namespace", fmt.Sprintf("%s.Downloader", namespace)),
-		retryDelay:    time.Duration(opts.RetryDelay) * time.Millisecond,
-		retryAttempts: opts.RetryAttempts,
-		timeout:       time.Duration(opts.Timeout) * time.Second,
-		threadsLimit:  opts.ThreadsLimit,
-		authToken:     opts.AuthToken,
+		logger:       opts.Logger.WithField("namespace", fmt.Sprintf("%s.Downloader", namespace)),
+		http:         httpretry.NewClient(httpretry.ClientOpts{RetryAttempts: opts.RetryAttempts, RetryDelay: time.Duration(opts.RetryDelay) * time.Millisecond, Logger: opts.Logger}),
+		timeout:      time.Duration(opts.Timeout) * time.Second,
+		threadsLimit: opts.ThreadsLimit,
+		showProgress: opts.ShowProgress,
 	}
 }
 
 func (d Downloader) Download(ctx context.Context, directory string, urls map[int64]string) error {
-	guard := make(chan int, d.threadsLimit)
-	defer close(guard)
+	guard := make(chan struct{}, d.threadsLimit)
 
-	bar := progressbar.Default(int64(len(urls)))
+	var bar *progressbar.ProgressBar
+	if d.showProgress {
+		bar = progressbar.Default(int64(len(urls)))
+	}
 
-	errors := make(chan error, len(urls))
-	defer close(errors)
-	for k, v := range urls {
-		guard <- 0
-		go func() {
-			err := d.download(ctx, v, fmt.Sprintf("%s/%d", directory, k))
+	// Every worker sends exactly one result (nil on success), so the
+	// result count always matches the number of URLs. The previous version
+	// only sent on errors and the collector deadlocked when all downloads
+	// succeeded.
+	results := make(chan error, len(urls))
+	for _, k := range sortedKeys(urls) {
+		guard <- struct{}{}
+		go func(pageID int64) {
+			defer func() {
+				<-guard
+				if bar != nil {
+					bar.Add(1)
+				}
+			}()
+
+			err := d.download(ctx, urls[pageID], fmt.Sprintf("%s/%d", directory, pageID))
 			if err != nil {
 				d.logger.WithError(err).Error("download failed")
 			}
-			bar.Add(1)
-			errors <- err
-			<-guard
-		}()
+			results <- err
+		}(k)
 	}
 
-	var resultError error = nil
-
-	for i := 0; i < len(urls); i++ {
-		err := <-errors
-		if err != nil {
+	var resultError error
+	for range urls {
+		if err := <-results; err != nil {
 			resultError = fmt.Errorf("failed to download some of the urls")
 		}
 	}
@@ -83,34 +105,44 @@ func (d Downloader) Download(ctx context.Context, directory string, urls map[int
 	return resultError
 }
 
+func sortedKeys(m map[int64]string) []int64 {
+	keys := make([]int64, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
+}
+
 func (d Downloader) download(ctx context.Context, url, filePrefix string) error {
-	// do HEAD request
+	// do HEAD request to determine the file extension
 	headReq, err := d.buildRequest(url, http.MethodHead)
 	if err != nil {
 		d.logger.WithError(err).WithField("url", url).Error("failed to build HEAD request")
 		return err
 	}
 
-	headResp, _, err := d.doRequestWithRetry(ctx, headReq)
+	headResp, _, err := d.http.Do(ctx, d.timeout, headReq)
 	if err != nil {
 		d.logger.WithError(err).WithField("url", url).Error("failed to do HEAD request")
 		return err
 	}
 
-	contentType := headResp.Header.Get("Content-Type")
+	contentType := strings.TrimSpace(strings.Split(headResp.Header.Get("Content-Type"), ";")[0])
 
-	extensions, err := mime.ExtensionsByType(contentType)
-	if err != nil {
-		d.logger.WithError(err).WithField("url", url).Error("failed to get file extension from content type")
-		return err
-	}
-
-	fileExt := extensions[len(extensions)-1]
-	// little hack
-	if contentType == "image/png" {
-		fileExt = ".png"
-	} else if contentType == "image/jpeg" {
-		fileExt = ".jpg"
+	fileExt, ok := extensionByContentType[contentType]
+	if !ok {
+		// fall back to mime database for unknown image types
+		extensions, _ := mime.ExtensionsByType(contentType)
+		if len(extensions) == 0 {
+			d.logger.WithFields(logrus.Fields{
+				"url":          url,
+				"content_type": contentType,
+			}).Warn("unknown content type, using .jpg extension")
+			fileExt = ".jpg"
+		} else {
+			fileExt = extensions[0]
+		}
 	}
 
 	contentLength := headResp.ContentLength
@@ -119,7 +151,7 @@ func (d Downloader) download(ctx context.Context, url, filePrefix string) error 
 	fileName := fmt.Sprintf("%s%s", filePrefix, fileExt)
 
 	if fileInfo, err := os.Stat(fileName); err == nil {
-		if fileInfo.Size() == contentLength {
+		if contentLength >= 0 && fileInfo.Size() == contentLength {
 			d.logger.WithFields(logrus.Fields{
 				"file": fileName,
 				"url":  url,
@@ -141,33 +173,24 @@ func (d Downloader) download(ctx context.Context, url, filePrefix string) error 
 	if err != nil {
 		d.logger.WithFields(logrus.Fields{
 			"file": fileName,
-			"url":  url,
 		}).WithError(err).Error("failed to build GET request")
 		return err
 	}
 
-	_, data, err := d.doRequestWithRetry(ctx, getReq)
-	if err != nil {
+	// stream the response body straight to the file instead of buffering it
+	if err := d.http.Stream(ctx, d.timeout, getReq, file); err != nil {
+		file.Close()
+		// remove the partial file so a failed download leaves nothing behind
+		os.Remove(fileName)
 		d.logger.WithFields(logrus.Fields{
 			"url": url,
 		}).WithError(err).Error("failed to download")
 		return err
 	}
 
-	n, err := file.Write(data)
-	if err != nil {
-		d.logger.WithFields(logrus.Fields{
-			"file": fileName,
-		}).WithError(err).Error("failed to write data to file")
-		return err
-	}
-
-	d.logger.WithFields(logrus.Fields{
-		"file": fileName,
-		"size": n,
-	}).Debug("written data to file")
-
 	if err := file.Sync(); err != nil {
+		file.Close()
+		os.Remove(fileName)
 		d.logger.WithFields(logrus.Fields{
 			"file": fileName,
 		}).WithError(err).Error("failed to sync file")
@@ -190,73 +213,5 @@ func (d Downloader) buildRequest(url, method string) (*http.Request, error) {
 
 	req.Header.Set("Referer", referer)
 
-	if d.authToken != "" {
-		req.Header.Set("Authorization", fmt.Sprintf("Bearer %s", d.authToken))
-	}
-
 	return req, nil
-}
-
-func (d Downloader) doRequestWithRetry(ctx context.Context, req *http.Request) (*http.Response, []byte, error) {
-	d.logger.WithFields(logrus.Fields{
-		"method": req.Method,
-		"url":    req.URL.String(),
-	}).Debug("do request with retry")
-
-	var resp *http.Response
-	body := []byte{}
-
-	err := retry.Do(
-		func() error {
-			c, cancel := context.WithTimeout(ctx, d.timeout)
-			defer cancel()
-
-			r := req.WithContext(c)
-			var err error
-
-			resp, err = http.DefaultClient.Do(r)
-			if err != nil {
-				return err
-			}
-			defer resp.Body.Close()
-
-			if resp.StatusCode != http.StatusOK {
-				return fmt.Errorf("status code: %d", resp.StatusCode)
-			}
-
-			body, err = io.ReadAll(resp.Body)
-			if err != nil {
-				return err
-			}
-
-			return nil
-		},
-		retry.Attempts(d.retryAttempts),
-		retry.Delay(d.retryDelay),
-		retry.LastErrorOnly(true),
-		retry.OnRetry(func(n uint, err error) {
-			log := d.logger.WithFields(logrus.Fields{
-				"attempt": n + 1,
-				"url":     req.URL.String(),
-			})
-
-			if errors.Is(err, context.DeadlineExceeded) {
-				log.Warn("request timed out")
-				return
-			}
-
-			log.WithError(err).Warn("failed to fetch data, will retry")
-		}),
-	)
-
-	if err != nil {
-		d.logger.WithFields(logrus.Fields{
-			"method": req.Method,
-			"url":    req.URL.String(),
-		}).WithError(err).Error("failed to do request")
-
-		return nil, nil, err
-	}
-
-	return resp, body, nil
 }

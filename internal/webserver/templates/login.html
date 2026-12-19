@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mangalib Downloader — Login</title>
+<style>
+body{font-family:system-ui,sans-serif;background:#111;color:#eee;display:flex;align-items:center;justify-content:center;height:100vh;margin:0}
+.card{background:#1c1c1c;padding:2rem;border-radius:8px;min-width:280px}
+input{width:100%;padding:.5rem;margin:.5rem 0;box-sizing:border-box;background:#2a2a2a;border:1px solid #444;color:#eee;border-radius:4px}
+button{width:100%;padding:.5rem;background:#4a7dff;border:0;color:#fff;border-radius:4px;cursor:pointer}
+.error{color:#ff6b6b;font-size:.9rem}
+</style>
+</head>
+<body>
+<form class="card" method="post" action="/login">
+<h2>Mangalib Downloader</h2>
+{{if .Error}}<p class="error">{{.Error}}</p>{{end}}
+<input type="password" name="password" placeholder="Password" autofocus>
+<button type="submit">Login</button>
+</form>
+</body>
+</html>

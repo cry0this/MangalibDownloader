@@ -1,0 +1,10 @@
+.git
+.agents
+.vscode
+.idea
+downloads/
+data/
+*.cbz
+*.log
+mangalib-downloader
+MangalibDownloader
