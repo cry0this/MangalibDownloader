@@ -276,14 +276,13 @@ func (s *Store) save() error {
 	s.mu.Unlock()
 
 	// chapter records may be written by parallel chapter downloads of a
-	// running job; serialize the marshaling with those writers
-	for _, j := range jobs {
-		withJobChapters(j, func() {})
-	}
-
+	// running job; the executor serializes those writes with progressMu,
+	// so hold it while persisting to avoid marshaling a half-updated job
 	if s.persist == nil {
 		return nil
 	}
+	progressMu.Lock()
+	defer progressMu.Unlock()
 	return s.persist(jobs)
 }
 

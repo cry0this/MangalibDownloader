@@ -153,17 +153,6 @@ func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 	}
 	emit()
 
-	// fetch the page count of every chapter up front so the overall
-	// progress bar shows the real total from the start; chapters already
-	// on disk get Pages = -1 (skipped) and are excluded from the total
-	mangaDir0 := filepath.Join(opts.DownloadsDir, mangaName)
-	if job.BranchID != 0 {
-		if team, ok := branchTeamNames(branches)[job.BranchID]; ok {
-			mangaDir0 = filepath.Join(mangaDir0, sanitizeDirName(team))
-		}
-	}
-	e.prefetchPageCounts(ctx, job, manga, chapters, branchID, mangaDir0, emit)
-
 	downloaderClient := downloader.NewDownloader(downloader.DownloaderOpts{
 		Logger:        opts.Logger,
 		RetryAttempts: opts.RetryAttempts,
@@ -183,6 +172,11 @@ func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 	if err := os.MkdirAll(mangaDir, 0700); err != nil {
 		return fmt.Errorf("failed to create manga directory: %w", err)
 	}
+
+	// fetch the page count of every chapter up front so the overall
+	// progress bar shows the real total from the start; chapters already
+	// on disk get Pages = -1 (skipped) and are excluded from the total
+	e.prefetchPageCounts(ctx, job, manga, chapters, branchID, mangaDir, emit)
 	cacheDir := filepath.Join(opts.DownloadsDir, "__cache", mangaName)
 
 	return e.runChapters(ctx, job, manga, downloaderClient, cacheDir, mangaDir, opts.DownloadsDir, chapters, branchID, opts.ChapterThreads, emit)
