@@ -100,13 +100,20 @@ func NewStore(opts StoreOpts) (*Store, error) {
 		if err != nil {
 			return nil, fmt.Errorf("loading jobs: %w", err)
 		}
+		marked := false
 		for _, j := range jobs {
 			if j.Status == StatusRunning || j.Status == StatusPending {
 				j.Status = StatusFailed
 				j.Error = "interrupted by server restart"
+				marked = true
 			}
 			s.jobs[j.ID] = j
 			s.order = append(s.order, j.ID)
+		}
+		// persist the corrected statuses so the file does not keep
+		// claiming a job is running after a restart
+		if marked {
+			_ = s.save()
 		}
 	}
 

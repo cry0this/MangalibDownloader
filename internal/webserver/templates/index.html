@@ -285,7 +285,8 @@ function renderManga(groups){
     setTimeout(()=>trackAutoDownload(g), 0);
     const title = g.manga_name || g.url;
     // a manga with failed chapters is not fully downloaded
-    const hasFailed = (g.chapters||[]).some(c=>c.status === 'failed') || (g.errors||[]).length > 0;
+    const hasFailed = g.status === 'failed' ||
+      (g.chapters||[]).some(c=>c.status === 'failed') || (g.errors||[]).length > 0;
     // chapters cleared by cache cleanup are not "downloaded" anymore
     const allCleared = (g.chapters||[]).length > 0 &&
       (g.chapters||[]).every(c=>c.status === 'cleared' || c.status === 'failed');

@@ -175,3 +175,27 @@ func TestGroupJobsDeterministicOrder(t *testing.T) {
 		t.Errorf("order = %v, want Ch 3 from Team A before Team B", first)
 	}
 }
+
+// TestGroupJobsFailedStatus verifies that a failed job does not show as
+// "done" in its manga group: the group status must reflect the failure so
+// interrupted jobs are visible after a restart.
+func TestGroupJobsFailedStatus(t *testing.T) {
+	now := time.Now()
+	job := &jobs.Job{
+		ID: "j1", URL: "https://mangalib.me/ru/manga/x", MangaName: "X",
+		Status: jobs.StatusFailed, Error: "interrupted by server restart",
+		Chapters:  []jobs.JobChapter{{Name: "Ch 1", Status: "failed", Error: "interrupted by server restart", Job: "j1"}},
+		CreatedAt: now, Updated: now,
+	}
+
+	groups := GroupJobs([]*jobs.Job{job})
+	if len(groups) != 1 {
+		t.Fatalf("groups = %d, want 1", len(groups))
+	}
+	if groups[0].Status != "failed" {
+		t.Errorf("group status = %q, want failed", groups[0].Status)
+	}
+	if groups[0].JobError != "interrupted by server restart" {
+		t.Errorf("job error = %q", groups[0].JobError)
+	}
+}

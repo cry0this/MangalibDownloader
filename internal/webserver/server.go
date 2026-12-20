@@ -769,14 +769,17 @@ func (s *Server) handleFiles(w http.ResponseWriter, r *http.Request) {
 // MangaGroup aggregates jobs of the same manga (by normalized URL) into
 // a single list entry with a combined chapter history.
 type MangaGroup struct {
-	URL         string          `json:"url"`
-	MangaName   string          `json:"manga_name"`
-	Status      string          `json:"status"` // worst active status or last finished
-	ActiveJobID string          `json:"active_job_id,omitempty"`
-	Errors      []string        `json:"errors,omitempty"`
-	CreatedAt   time.Time       `json:"created_at"`
-	UpdatedAt   time.Time       `json:"updated_at"`
-	Chapters    []ChapterRecord `json:"chapters"`
+	URL         string   `json:"url"`
+	MangaName   string   `json:"manga_name"`
+	Status      string   `json:"status"` // worst active status or last finished
+	ActiveJobID string   `json:"active_job_id,omitempty"`
+	Errors      []string `json:"errors,omitempty"`
+	// JobError is the error of a failed job without chapter records (for
+	// example a job interrupted by a server restart).
+	JobError  string          `json:"job_error,omitempty"`
+	CreatedAt time.Time       `json:"created_at"`
+	UpdatedAt time.Time       `json:"updated_at"`
+	Chapters  []ChapterRecord `json:"chapters"`
 	// Teams lists the distinct translation teams present in the history,
 	// so the UI can group chapter chips by team.
 	Teams []string `json:"teams,omitempty"`
@@ -844,6 +847,12 @@ func GroupJobs(list []*jobs.Job) []MangaGroup {
 
 		if j.Status == jobs.StatusRunning || j.Status == jobs.StatusPending {
 			e.group.ActiveJobID = j.ID
+		}
+		// a job-level failure (for example "interrupted by server
+		// restart") has no chapter records; remember it so the group
+		// does not show as done
+		if j.Status == jobs.StatusFailed && j.Error != "" {
+			e.group.JobError = j.Error
 		}
 
 		for _, c := range j.Chapters {
@@ -923,6 +932,10 @@ func GroupJobs(list []*jobs.Job) []MangaGroup {
 		switch {
 		case e.group.ActiveJobID != "":
 			e.group.Status = "running"
+		case len(e.group.Errors) > 0 || e.group.JobError != "":
+			// a failed chapter or job keeps the group in the failed state
+			// so interrupted jobs stay visible after a restart
+			e.group.Status = "failed"
 		default:
 			e.group.Status = "done"
 		}

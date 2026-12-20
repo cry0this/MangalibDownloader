@@ -226,3 +226,48 @@ func TestSetMaxConcLimitsConcurrency(t *testing.T) {
 		t.Fatal("Schedule did not return after cancel")
 	}
 }
+
+// TestNewStoreMarksInterruptedJobsFailed verifies that jobs left running or
+// pending in the store are marked failed on load, and the corrected status
+// is persisted so the file does not keep claiming the job is running.
+func TestNewStoreMarksInterruptedJobsFailed(t *testing.T) {
+	persisted := 0
+	opts := StoreOpts{
+		Load: func() ([]*Job, error) {
+			return []*Job{
+				{ID: "r", Status: StatusRunning},
+				{ID: "p", Status: StatusPending},
+				{ID: "d", Status: StatusDone},
+			}, nil
+		},
+		Persist: func([]*Job) error {
+			persisted++
+			return nil
+		},
+		Run: func(ctx context.Context, j *Job, emit func()) error { return nil },
+	}
+
+	s, err := NewStore(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, id := range []string{"r", "p"} {
+		j, err := s.Get(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if j.Status != StatusFailed {
+			t.Errorf("job %s status = %q, want failed", id, j.Status)
+		}
+		if j.Error != "interrupted by server restart" {
+			t.Errorf("job %s error = %q", id, j.Error)
+		}
+	}
+	if d, _ := s.Get("d"); d.Status != StatusDone {
+		t.Errorf("done job status = %q, want done", d.Status)
+	}
+	if persisted == 0 {
+		t.Error("corrected statuses were not persisted")
+	}
+}

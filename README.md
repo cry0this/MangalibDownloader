@@ -28,8 +28,9 @@ MangalibDownloader serve [flags]
 Runs a job queue with a web admin UI: paste a manga URL to open its page
 with cover and chapter selection, watch live progress, cancel jobs. The
 main list groups all downloads by manga: each manga shows a combined
-chapter history (chips) and a "More chapters" button to queue additional
-chapters without re-entering the URL.
+chapter history (chips, grouped by translation team) with a collapsible
+full chapter list and a "More chapters" button to queue additional chapters
+without re-entering the URL. The UI is available in English and Russian.
 
 | Flag | Env | Default | Description |
 |---|---|---|---|
@@ -41,6 +42,7 @@ chapters without re-entering the URL.
 | `--chapter-threads` | `MD_CHAPTER_THREADS` | `2` | concurrent chapters per job (`1` = sequential) |
 | `--max-jobs` | `MD_MAX_JOBS` | `2` | concurrent manga jobs |
 | `--valkey-addr` | `MD_VALKEY_ADDR` | — | valkey/redis address for tasks and settings storage |
+| `--base-url` | `MD_BASE_URL` | — | externally reachable base URL of this service (used for the OAuth callback; empty = request host) |
 
 The server logs to stdout/stderr only (no log file); see `docker compose logs`.
 
@@ -50,26 +52,39 @@ docker compose file runs a valkey container on an internal network only);
 otherwise they are kept in `data/jobs.json` and `data/settings.json`.
 
 Runtime settings (auth token, refresh token, threads, chapter threads, max
-jobs, timeout, retry attempts, cache max age) are editable on the `/settings` page and apply immediately;
-the environment variables serve only as initial defaults on the first start.
-`MD_PASSWORD`, `MD_DEBUG`, `MD_ADDR` and `MD_DATA_DIR` are environment-only.
+jobs, timeout, retry attempts, cache max age, auto-download trigger) are
+editable on the `/settings` page and apply immediately; the environment
+variables serve only as initial defaults on the first start. `MD_PASSWORD`,
+`MD_DEBUG`, `MD_ADDR`, `MD_DATA_DIR` and `MD_BASE_URL` are environment-only.
 
-### mangalib OAuth login
+The "auto-download" setting controls the browser-side trigger: when enabled,
+chapters finished by a completed job are saved into the browser's downloads
+folder automatically. Manual download buttons on the chapter chips work
+regardless of this setting.
+
+### mangalib auth token (restricted manga)
 
 Restricted (18+) manga are only returned by the mangalib API for authorized
-requests. The web UI can obtain a token automatically:
+requests. Provide a token on the `/settings` page:
 
-1. open `/settings` and click "log in via mangalib" (or go to `/auth/login`);
-2. log in on auth.lib.social — you are redirected back to `/auth/callback`;
-3. the service stores the token pair; the access token is refreshed from the
-   refresh token automatically, so restricted manga keep working long-term.
+1. log in to mangalib.me in your browser;
+2. open DevTools → Application → Local Storage → `https://mangalib.me` and
+   find the `auth` key (or run `JSON.parse(localStorage.getItem('auth'))` in
+   the console);
+3. paste the `access_token` into "mangalib auth token" and the
+   `refresh_token` into "mangalib refresh token". A full value copied with
+   the `Bearer ` prefix is also accepted — the prefix is stripped
+   automatically.
 
-A token can also be pasted into the settings manually: copy the full value
-from the browser (DevTools → Application → Local Storage → `auth`, or the
-`Authorization` request header) including the `Bearer ` prefix — the prefix is
-stripped automatically. Paste the access token into "mangalib auth token" and,
-if available, the refresh token into "mangalib refresh token" so the access
-token is refreshed automatically.
+With a refresh token stored, the service refreshes the access token
+automatically (the token is single-use and rotated on every refresh; the
+rotated value is persisted back), so restricted manga keep working
+long-term without manual updates.
+
+The `/auth/login` endpoint exists for a future fully-automatic OAuth flow,
+but it cannot complete on its own: mangalib's OAuth client is registered
+with a fixed redirect_uri on mangalib.me, so the authorization code lands on
+mangalib rather than on this service.
 
 ## Docker
 
