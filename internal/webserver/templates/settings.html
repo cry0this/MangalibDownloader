@@ -32,6 +32,10 @@ code{background:#2a2a2a;padding:.1rem .3rem;border-radius:3px}
   <label for="threads">concurrent page downloads per chapter (threads)</label>
   <input type="number" id="threads" min="1" value="{{.Settings.Threads}}">
 
+  <label for="chapter_threads">concurrent chapter downloads per job (chapter threads)</label>
+  <input type="number" id="chapter_threads" min="1" value="{{.Settings.ChapterThreads}}">
+  <div class="hint">how many chapters of one manga download in parallel; 1 = strictly sequential</div>
+
   <label for="max_jobs">concurrent manga downloads (max jobs)</label>
   <input type="number" id="max_jobs" min="1" value="{{.Settings.MaxJobs}}">
 
@@ -51,7 +55,7 @@ code{background:#2a2a2a;padding:.1rem .3rem;border-radius:3px}
 <p class="note">
 Changes apply immediately and are persisted to valkey (or
 <code>settings.json</code> in the data directory when valkey is not configured).
-Environment variables (<code>MD_THREADS</code>, <code>MD_AUTH_TOKEN</code>, …) serve only as
+Environment variables (<code>MD_THREADS</code>, <code>MD_CHAPTER_THREADS</code>, <code>MD_AUTH_TOKEN</code>, …) serve only as
 initial defaults; afterwards the stored values take precedence.
 <code>MD_PASSWORD</code>, <code>MD_DEBUG</code>, <code>MD_ADDR</code> and <code>MD_DATA_DIR</code>
 are environment-only and not editable here.
@@ -67,6 +71,7 @@ document.getElementById('settingsForm').addEventListener('submit', async e => {
   const body = {
     auth_token: document.getElementById('auth_token').value,
     threads: parseInt(document.getElementById('threads').value)||0,
+    chapter_threads: parseInt(document.getElementById('chapter_threads').value)||0,
     max_jobs: parseInt(document.getElementById('max_jobs').value)||0,
     timeout: parseInt(document.getElementById('timeout').value)||0,
     retry_attempts: parseInt(document.getElementById('retry_attempts').value)||0,

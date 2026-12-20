@@ -45,7 +45,7 @@ func TestFailedDownloadLeavesNoFile(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	_ = d.Download(ctx, dir, urls)
+	_, _ = d.Download(ctx, dir, urls)
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -82,8 +82,12 @@ func TestSuccessfulDownloadKeepsFile(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	if err := d.Download(ctx, dir, urls); err != nil {
+	files, err := d.Download(ctx, dir, urls)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if files != 1 {
+		t.Fatalf("Download reported %d files, want 1", files)
 	}
 
 	entries, err := os.ReadDir(dir)
@@ -103,5 +107,45 @@ func TestSuccessfulDownloadKeepsFile(t *testing.T) {
 	}
 	if string(data) != "full-image-data" {
 		t.Errorf("file content = %q, want full-image-data", data)
+	}
+}
+
+// TestDownloadCountsFilesOnly verifies that the reported file count only
+// counts regular files: an extra subdirectory must not mask a missing page.
+func TestDownloadCountsFilesOnly(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/jpeg")
+		w.Write([]byte("12345"))
+	}))
+	defer srv.Close()
+
+	l := logrus.New()
+	l.SetOutput(io.Discard)
+
+	d := NewDownloader(DownloaderOpts{
+		Logger:        l,
+		RetryAttempts: 1,
+		RetryDelay:    10,
+		Timeout:       5,
+		ThreadsLimit:  1,
+	})
+
+	dir := t.TempDir()
+	// a subdirectory plus one downloaded file: the count must be 1
+	if err := os.Mkdir(filepath.Join(dir, "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+
+	urls := map[int64]string{1: srv.URL + "/page"}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	files, err := d.Download(ctx, dir, urls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files != 1 {
+		t.Fatalf("Download reported %d files, want 1 (directories must not be counted)", files)
 	}
 }

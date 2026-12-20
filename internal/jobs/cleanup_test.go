@@ -1,6 +1,9 @@
 package jobs
 
 import (
+	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -73,5 +76,153 @@ func TestClearFilesBefore(t *testing.T) {
 	}
 	if oldRunning.Chapters[0].Status != "running" {
 		t.Error("running job must be untouched")
+	}
+}
+
+func TestScheduleRunsJobsInParallelUpToMaxConc(t *testing.T) {
+	release := make(chan struct{})
+
+	var (
+		mu      sync.Mutex
+		running int
+		peak    int
+		started = make(chan struct{}, 8)
+	)
+
+	s := newTestStore()
+	s.maxConc = 3
+	s.runner = func(ctx context.Context, j *Job, emit func()) error {
+		mu.Lock()
+		running++
+		if running > peak {
+			peak = running
+		}
+		mu.Unlock()
+		started <- struct{}{}
+		<-release
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Schedule(ctx)
+	}()
+
+	for i := 0; i < 6; i++ {
+		if _, err := s.Add(fmt.Sprintf("https://mangalib.me/ru/manga/m-%d", i), 0, 0, 0, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// wait until all jobs that can run concurrently have started
+	for i := 0; i < 3; i++ {
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("only %d of %d expected concurrent jobs started", i, 3)
+		}
+	}
+
+	mu.Lock()
+	gotPeak := peak
+	mu.Unlock()
+	if gotPeak != 3 {
+		t.Errorf("peak concurrency = %d, want 3 (MaxJobs)", gotPeak)
+	}
+	if running != 3 {
+		t.Errorf("running = %d, want 3", running)
+	}
+
+	close(release)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Schedule did not return after cancel")
+	}
+}
+
+func TestSetMaxConcLimitsConcurrency(t *testing.T) {
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	var first sync.Once
+
+	var (
+		mu      sync.Mutex
+		running int
+		peak    int
+	)
+
+	s := newTestStore()
+	s.maxConc = 4
+	s.runner = func(ctx context.Context, j *Job, emit func()) error {
+		mu.Lock()
+		running++
+		if running > peak {
+			peak = running
+		}
+		isFirst := running == 1
+		mu.Unlock()
+
+		if isFirst {
+			first.Do(func() { close(firstStarted) })
+			<-releaseFirst
+		}
+
+		mu.Lock()
+		running--
+		mu.Unlock()
+		return nil
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.Schedule(ctx)
+	}()
+
+	for i := 0; i < 5; i++ {
+		if _, err := s.Add(fmt.Sprintf("https://mangalib.me/ru/manga/m-%d", i), 0, 0, 0, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// wait for the first job to start, then lower the limit at runtime
+	select {
+	case <-firstStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no job started")
+	}
+	s.SetMaxConc(2)
+	close(releaseFirst)
+
+	// with the lowered limit at most 2 jobs may run concurrently even
+	// though 5 were queued with maxConc = 4
+	deadline := time.After(10 * time.Second)
+	for {
+		mu.Lock()
+		p := peak
+		mu.Unlock()
+		if p <= 2 {
+			break
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("peak concurrency = %d, want <= 2 after SetMaxConc(2)", p)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Schedule did not return after cancel")
 	}
 }

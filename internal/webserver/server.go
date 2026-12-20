@@ -256,12 +256,13 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 
 // settingsForm is the POST body of the settings API.
 type settingsForm struct {
-	AuthToken     string `json:"auth_token"`
-	Threads       uint   `json:"threads"`
-	MaxJobs       uint   `json:"max_jobs"`
-	Timeout       uint   `json:"timeout"`
-	RetryAttempts uint   `json:"retry_attempts"`
-	CacheMaxAge   string `json:"cache_max_age"` // duration string like "24h"
+	AuthToken      string `json:"auth_token"`
+	Threads        uint   `json:"threads"`
+	ChapterThreads uint   `json:"chapter_threads"`
+	MaxJobs        uint   `json:"max_jobs"`
+	Timeout        uint   `json:"timeout"`
+	RetryAttempts  uint   `json:"retry_attempts"`
+	CacheMaxAge    string `json:"cache_max_age"` // duration string like "24h"
 }
 
 // handleSettingsAPI serves the runtime settings: GET returns the current
@@ -292,12 +293,13 @@ func (s *Server) handleSettingsAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v := settings.Values{
-			AuthToken:     strings.TrimSpace(form.AuthToken),
-			Threads:       form.Threads,
-			MaxJobs:       form.MaxJobs,
-			Timeout:       form.Timeout,
-			RetryAttempts: form.RetryAttempts,
-			CacheMaxAge:   maxAge,
+			AuthToken:      strings.TrimSpace(form.AuthToken),
+			Threads:        form.Threads,
+			ChapterThreads: form.ChapterThreads,
+			MaxJobs:        form.MaxJobs,
+			Timeout:        form.Timeout,
+			RetryAttempts:  form.RetryAttempts,
+			CacheMaxAge:    maxAge,
 		}
 		if err := s.opts.Settings.Set(r.Context(), v); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)

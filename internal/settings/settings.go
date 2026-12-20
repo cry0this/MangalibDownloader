@@ -18,12 +18,13 @@ import (
 // MD_ADDR and MD_DATA_DIR are intentionally absent: they come from the
 // environment only and are not editable or persisted.
 type Values struct {
-	AuthToken     string        `json:"auth_token"`
-	Threads       uint          `json:"threads"`
-	MaxJobs       uint          `json:"max_jobs"`
-	Timeout       uint          `json:"timeout"`
-	RetryAttempts uint          `json:"retry_attempts"`
-	CacheMaxAge   time.Duration `json:"cache_max_age"`
+	AuthToken      string        `json:"auth_token"`
+	Threads        uint          `json:"threads"`
+	ChapterThreads uint          `json:"chapter_threads"`
+	MaxJobs        uint          `json:"max_jobs"`
+	Timeout        uint          `json:"timeout"`
+	RetryAttempts  uint          `json:"retry_attempts"`
+	CacheMaxAge    time.Duration `json:"cache_max_age"`
 }
 
 // ErrNotFound is returned when the store has no settings yet.
@@ -106,6 +107,9 @@ func (m *Manager) OnChange(fn func(Values)) {
 func Validate(v Values) error {
 	if v.Threads == 0 {
 		return errors.New("threads must be at least 1")
+	}
+	if v.ChapterThreads == 0 {
+		return errors.New("chapter threads must be at least 1")
 	}
 	if v.MaxJobs == 0 {
 		return errors.New("max jobs must be at least 1")

@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
+	"sync"
 
 	"github.com/sirupsen/logrus"
 
@@ -27,6 +27,10 @@ type ExecutorOptions struct {
 	Timeout       uint
 	ThreadsLimit  uint
 	AuthToken     string
+	// ChapterThreads limits how many chapters of one job download in
+	// parallel; pages within a chapter are downloaded concurrently by
+	// ThreadsLimit on top of that. 0 or 1 keeps chapters sequential.
+	ChapterThreads int
 	// MaxChapters limits how many chapters to download per job (0 = all
 	// from FromChapter). Useful as a safety valve in the web UI.
 	MaxChapters int
@@ -149,6 +153,17 @@ func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 	}
 	emit()
 
+	// fetch the page count of every chapter up front so the overall
+	// progress bar shows the real total from the start; chapters already
+	// on disk get Pages = -1 (skipped) and are excluded from the total
+	mangaDir0 := filepath.Join(opts.DownloadsDir, mangaName)
+	if job.BranchID != 0 {
+		if team, ok := branchTeamNames(branches)[job.BranchID]; ok {
+			mangaDir0 = filepath.Join(mangaDir0, sanitizeDirName(team))
+		}
+	}
+	e.prefetchPageCounts(ctx, job, manga, chapters, branchID, mangaDir0, emit)
+
 	downloaderClient := downloader.NewDownloader(downloader.DownloaderOpts{
 		Logger:        opts.Logger,
 		RetryAttempts: opts.RetryAttempts,
@@ -170,39 +185,143 @@ func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 	}
 	cacheDir := filepath.Join(opts.DownloadsDir, "__cache", mangaName)
 
-	for i := range job.Chapters {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
+	return e.runChapters(ctx, job, manga, downloaderClient, cacheDir, mangaDir, opts.DownloadsDir, chapters, branchID, opts.ChapterThreads, emit)
+}
 
-		ch := &job.Chapters[i]
-		ch.Status = "running"
-		emit()
-
-		if err := e.downloadChapter(ctx, manga, downloaderClient, cacheDir, mangaDir, opts.DownloadsDir, chapters[i+int(job.FromChapter)], branchID, ch, job.Force, emit); err != nil {
-			ch.Status = "failed"
-			ch.Error = err.Error()
-			emit()
-			return fmt.Errorf("chapter %q: %w", ch.Name, err)
-		}
-
-		ch.Status = "done"
-		ch.Error = ""
-		emit()
+// runChapters downloads the job's chapters, at most chapterThreads of them
+// in parallel, updating each chapter record in place. On the first failure
+// no new chapters are started and Run returns an error; chapters already
+// running finish first.
+func (e *Executor) runChapters(ctx context.Context, job *Job, manga *mangalib.Manga, dl *downloader.Downloader, cacheDir, mangaDir, downloadsDir string, chapters []api.Chapter, branchID int64, chapterThreads int, emit func()) error {
+	threads := chapterThreads
+	if threads < 1 {
+		threads = 1
 	}
 
+	var (
+		mu    sync.Mutex
+		next  = 0
+		fail  error
+		wg    sync.WaitGroup
+		guard = make(chan struct{}, threads)
+	)
+
+	worker := func() {
+		defer wg.Done()
+		for {
+			mu.Lock()
+			if fail != nil || next >= len(job.Chapters) {
+				mu.Unlock()
+				return
+			}
+			chIdx := next
+			next++
+			mu.Unlock()
+
+			c := chapters[chIdx+int(job.FromChapter)]
+
+			withJobChapters(job, func() { job.Chapters[chIdx].Status = "running" })
+			emit()
+
+			// the page-level guard throttles concurrent page downloads
+			// across all chapter workers
+			guard <- struct{}{}
+			err := e.downloadChapter(ctx, job, chIdx, manga, dl, cacheDir, mangaDir, downloadsDir, c, branchID, job.Force, emit)
+			<-guard
+
+			mu.Lock()
+			if err != nil && fail == nil {
+				fail = err
+			}
+			mu.Unlock()
+
+			withJobChapters(job, func() {
+				if err != nil {
+					job.Chapters[chIdx].Status = "failed"
+					job.Chapters[chIdx].Error = err.Error()
+				} else {
+					job.Chapters[chIdx].Status = "done"
+					job.Chapters[chIdx].Error = ""
+				}
+			})
+			emit()
+
+		}
+	}
+
+	for i := 0; i < threads; i++ {
+		wg.Add(1)
+		go worker()
+	}
+
+	wg.Wait()
+
+	// report the first failure in chapter order
+	for _, c := range job.Chapters {
+		if c.Status == "failed" {
+			return fmt.Errorf("chapter %q: %s", c.Name, c.Error)
+		}
+	}
 	return nil
 }
 
-func (e *Executor) downloadChapter(ctx context.Context, manga *mangalib.Manga, dl *downloader.Downloader, cacheDir, mangaDir, downloadsDir string, c api.Chapter, branchID int64, ch *JobChapter, force bool, emit func()) error {
+// downloadChapter downloads one chapter into its CBZ, updating the job's
+// chapter record at idx in place. The record is guarded by progressMu
+// because chapters of a job may download in parallel.
+
+// prefetchPageCounts fills Pages/PagesKnown for every chapter of the job so
+// the overall progress bar can show the real total page count immediately.
+// Chapters whose CBZ already exists get Pages = -1 (they will be skipped,
+// the UI excludes them from the total). Failures are logged and left
+// unknown: downloadChapter fetches the count again when the chapter starts.
+func (e *Executor) prefetchPageCounts(ctx context.Context, job *Job, manga *mangalib.Manga, chapters []api.Chapter, branchID int64, mangaDir string, emit func()) {
+	var wg sync.WaitGroup
+
+	for i := range job.Chapters {
+		idx := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+
+			c := chapters[idx+int(job.FromChapter)]
+			cbzFileName := filepath.Join(mangaDir, fmt.Sprintf("%s.cbz", job.Chapters[idx].Name))
+			if _, err := os.Stat(cbzFileName); err == nil {
+				progressMu.Lock()
+				job.Chapters[idx].Pages = -1
+				job.Chapters[idx].PagesKnown = true
+				progressMu.Unlock()
+				return
+			}
+
+			pages, err := manga.GetChapterPagesURLs(ctx, c, branchID)
+			if err != nil {
+				e.opts.Logger.WithError(err).WithField("chapter", job.Chapters[idx].Name).Warn("prefetch page count failed")
+				return
+			}
+
+			progressMu.Lock()
+			job.Chapters[idx].Pages = len(pages)
+			job.Chapters[idx].PagesKnown = true
+			progressMu.Unlock()
+			emit()
+		}()
+	}
+
+	wg.Wait()
+}
+
+func (e *Executor) downloadChapter(ctx context.Context, job *Job, idx int, manga *mangalib.Manga, dl *downloader.Downloader, cacheDir, mangaDir, downloadsDir string, c api.Chapter, branchID int64, force bool, emit func()) error {
+	ch := job.Chapters[idx]
 	cbzFileName := filepath.Join(mangaDir, fmt.Sprintf("%s.cbz", ch.Name))
 	if !force {
 		if _, err := os.Stat(cbzFileName); err == nil {
 			// already downloaded; record the file path for the UI
 			if rel, err := filepath.Rel(downloadsDir, cbzFileName); err == nil {
-				ch.File = filepath.ToSlash(rel)
+				progressMu.Lock()
+				job.Chapters[idx].File = filepath.ToSlash(rel)
+				job.Chapters[idx].Pages = -1
+				progressMu.Unlock()
 			}
-			ch.Pages = -1
 			return nil
 		}
 	}
@@ -221,27 +340,43 @@ func (e *Executor) downloadChapter(ctx context.Context, manga *mangalib.Manga, d
 		}
 	}()
 
+	// the page count is usually known from the prefetch; fetch it again
+	// only when it is still unknown (prefetch failed)
+	prefetched := false
+	progressMu.Lock()
+	if job.Chapters[idx].PagesKnown && job.Chapters[idx].Pages > 0 {
+		prefetched = true
+	}
+	progressMu.Unlock()
+
 	pages, err := manga.GetChapterPagesURLs(ctx, c, branchID)
 	if err != nil {
 		return fmt.Errorf("failed to get chapter pages: %w", err)
 	}
 
-	ch.Pages = len(pages)
-	emit()
+	if !prefetched {
+		progressMu.Lock()
+		job.Chapters[idx].Pages = len(pages)
+		job.Chapters[idx].PagesKnown = true
+		progressMu.Unlock()
+		emit()
+	}
 
 	// poll the cache directory while downloading so the UI shows live
 	// per-chapter progress; stops when Download returns
-	stopPoll := startPagePoll(chapterCacheDir, ch, emit)
+	stopPoll := startPagePoll(job, idx, chapterCacheDir, emit)
 	defer stopPoll()
 
-	if err := dl.Download(ctx, chapterCacheDir, pages); err != nil {
+	files, err := dl.Download(ctx, chapterCacheDir, pages)
+	if err != nil {
 		return fmt.Errorf("failed to download chapter: %w", err)
 	}
 
-	// reflect final downloaded page count
-	entries, _ := os.ReadDir(chapterCacheDir)
-	ch.PageDone = len(entries)
-	emit()
+	// never pack an incomplete chapter into the CBZ: a missing page file
+	// would leave a permanently corrupt archive that looks downloaded
+	if files < len(pages) {
+		return fmt.Errorf("chapter is incomplete: %d of %d pages downloaded", files, len(pages))
+	}
 
 	if err := packToCBZ(chapterCacheDir, cbzFileName); err != nil {
 		return fmt.Errorf("failed to pack to cbz: %w", err)
@@ -251,7 +386,10 @@ func (e *Executor) downloadChapter(ctx context.Context, manga *mangalib.Manga, d
 
 	// record the CBZ path relative to the downloads dir for the UI
 	if rel, err := filepath.Rel(downloadsDir, cbzFileName); err == nil {
-		ch.File = filepath.ToSlash(rel)
+		progressMu.Lock()
+		job.Chapters[idx].PageDone = files
+		job.Chapters[idx].File = filepath.ToSlash(rel)
+		progressMu.Unlock()
 	}
 
 	if err := os.RemoveAll(chapterCacheDir); err != nil {
@@ -340,31 +478,4 @@ func sanitizeDirName(s string) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
-}
-
-// startPagePoll counts files in the chapter cache directory and updates
-// ch.PageDone periodically while the chapter downloads. It returns a
-// function that stops the poller; call it via defer right after Download.
-func startPagePoll(cacheDir string, ch *JobChapter, emit func()) func() {
-	done := make(chan struct{})
-	go func() {
-		t := time.NewTicker(500 * time.Millisecond)
-		defer t.Stop()
-		for {
-			select {
-			case <-done:
-				return
-			case <-t.C:
-				entries, err := os.ReadDir(cacheDir)
-				if err != nil {
-					continue
-				}
-				if len(entries) != ch.PageDone {
-					ch.PageDone = len(entries)
-					emit()
-				}
-			}
-		}
-	}()
-	return func() { close(done) }
 }

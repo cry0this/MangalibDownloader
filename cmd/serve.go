@@ -24,22 +24,24 @@ import (
 )
 
 const (
-	defaultAddr       = ":8080"
-	defaultDataDir    = "data"
-	defaultJobsFile   = "jobs.json"
-	defaultMaxJobs    = 2
-	defaultServePages = 4
+	defaultAddr           = ":8080"
+	defaultDataDir        = "data"
+	defaultJobsFile       = "jobs.json"
+	defaultMaxJobs        = 2
+	defaultServePages     = 4
+	defaultChapterThreads = 2
 )
 
 var (
-	flagAddr         string
-	flagDataDir      string
-	flagPassword     string
-	flagAuthToken    string
-	flagServeThreads uint
-	flagMaxJobs      uint
-	flagCacheMaxAge  time.Duration
-	flagValkeyAddr   string
+	flagAddr           string
+	flagDataDir        string
+	flagPassword       string
+	flagAuthToken      string
+	flagServeThreads   uint
+	flagChapterThreads uint
+	flagMaxJobs        uint
+	flagCacheMaxAge    time.Duration
+	flagValkeyAddr     string
 )
 
 var serveCmd = &cobra.Command{
@@ -55,6 +57,7 @@ func init() {
 	serveCmd.Flags().StringVar(&flagPassword, "password", os.Getenv("MD_PASSWORD"), "web UI password (empty disables auth)")
 	serveCmd.Flags().StringVar(&flagAuthToken, "auth-token", os.Getenv("MD_AUTH_TOKEN"), "mangalib auth token")
 	serveCmd.Flags().UintVar(&flagServeThreads, "threads", uintEnvOr("MD_THREADS", defaultServePages), "concurrent page downloads per chapter")
+	serveCmd.Flags().UintVar(&flagChapterThreads, "chapter-threads", uintEnvOr("MD_CHAPTER_THREADS", defaultChapterThreads), "concurrent chapter downloads per job")
 	serveCmd.Flags().UintVar(&flagMaxJobs, "max-jobs", uintEnvOr("MD_MAX_JOBS", defaultMaxJobs), "concurrent manga jobs")
 	serveCmd.Flags().DurationVar(&flagCacheMaxAge, "cache-max-age", durationEnvOr("MD_CACHE_MAX_AGE", 24*time.Hour), "finished downloads older than this are removable via cache cleanup")
 	serveCmd.Flags().BoolVar(&flagDebug, "debug", envBoolOr("MD_DEBUG", false), "enable debug logging")
@@ -90,12 +93,13 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 
 	settingsMgr, err := settings.NewManager(ctx, settingsStore, settings.Values{
-		AuthToken:     flagAuthToken,
-		Threads:       flagServeThreads,
-		MaxJobs:       flagMaxJobs,
-		Timeout:       flagTimeout,
-		RetryAttempts: flagRetryAttempts,
-		CacheMaxAge:   flagCacheMaxAge,
+		AuthToken:      flagAuthToken,
+		Threads:        flagServeThreads,
+		ChapterThreads: flagChapterThreads,
+		MaxJobs:        flagMaxJobs,
+		Timeout:        flagTimeout,
+		RetryAttempts:  flagRetryAttempts,
+		CacheMaxAge:    flagCacheMaxAge,
 	})
 	if err != nil {
 		return err
@@ -105,13 +109,14 @@ func runServe(cmd *cobra.Command, args []string) error {
 	executor := jobs.NewExecutorFunc(func() jobs.ExecutorOptions {
 		v := settingsMgr.Values()
 		return jobs.ExecutorOptions{
-			DownloadsDir:  downloadsDir,
-			Logger:        log,
-			RetryAttempts: v.RetryAttempts,
-			RetryDelay:    flagRetryDelay,
-			Timeout:       v.Timeout,
-			ThreadsLimit:  v.Threads,
-			AuthToken:     v.AuthToken,
+			DownloadsDir:   downloadsDir,
+			Logger:         log,
+			RetryAttempts:  v.RetryAttempts,
+			RetryDelay:     flagRetryDelay,
+			Timeout:        v.Timeout,
+			ThreadsLimit:   v.Threads,
+			ChapterThreads: int(v.ChapterThreads),
+			AuthToken:      v.AuthToken,
 		}
 	})
 

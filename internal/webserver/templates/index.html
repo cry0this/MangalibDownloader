@@ -269,11 +269,21 @@ function renderManga(groups){
     // stay visible in green), plus an overall bar; hidden when the job ends
     let progress = '';
     if (g.status === 'running'){
-      let done = 0, total = 0;
       const bars = [];
       // only chapters of the active job are shown; records of previous
       // jobs (older job IDs or empty) must not leak into the bars
       const activeChapters = (g.chapters||[]).filter(c=>!g.active_job_id || c.job === g.active_job_id);
+      // the overall total counts every chapter of the job whose page count
+      // is known, not only the started ones; Pages = -1 marks chapters
+      // already on disk that will be skipped
+      let grandTotal = 0, grandDone = 0;
+      for (const c of activeChapters){
+        if (c.pages > 0){
+          grandTotal += c.pages;
+          if (c.status === 'done') grandDone += c.pages;
+          else grandDone += Math.min(c.page_done, c.pages);
+        }
+      }
       for (const c of activeChapters){
         const cTotal = c.pages > 0 ? c.pages : 0;
         const cDone = Math.min(c.page_done, cTotal);
@@ -299,22 +309,25 @@ function renderManga(groups){
               '<div class="progress-wrap"><div class="progress-label">preparing…</div></div>');
           }
         }
-        if (cTotal <= 0) continue;
-        if (c.status === 'done'){
-          done += cTotal;
-          total += cTotal;
-          continue;
-        }
-        done += cDone;
-        total += cTotal;
       }
       if (bars.length) progress += bars.join('');
-      if (total > 0){
-        const pct = Math.round(done*100/total);
+      // fall back to the per-chapter sums for history written before the
+      // page-count prefetch existed (no pages_known field there)
+      if (grandTotal === 0){
+        for (const c of activeChapters){
+          const cTotal = c.pages > 0 ? c.pages : 0;
+          if (cTotal <= 0) continue;
+          grandTotal += cTotal;
+          if (c.status === 'done') grandDone += cTotal;
+          else grandDone += Math.min(c.page_done, cTotal);
+        }
+      }
+      if (grandTotal > 0){
+        const pct = Math.round(grandDone*100/grandTotal);
         progress +=
           '<div class="progress-chName">overall</div>'+
           '<div class="progress-wrap"><div class="progress-bar" style="width:'+pct+'%"></div>'+
-          '<div class="progress-label">'+done+' / '+total+' pages ('+pct+'%)</div></div>';
+          '<div class="progress-label">'+grandDone+' / '+grandTotal+' pages ('+pct+'%)</div></div>';
       }
     }
 

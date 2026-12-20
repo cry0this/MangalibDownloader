@@ -301,8 +301,15 @@ func downloadChapter(ctx context.Context, manga *mangalib.Manga, downloaderClien
 	}
 
 	fmt.Printf("Downloading: %s\n", chapterName)
-	if err := downloaderClient.Download(ctx, chapterCacheDir, pages); err != nil {
+	files, err := downloaderClient.Download(ctx, chapterCacheDir, pages)
+	if err != nil {
 		return fmt.Errorf("failed to download chapter: %w", err)
+	}
+
+	// refuse to pack a chapter with missing pages into the CBZ, otherwise
+	// the archive would look complete but skip already downloaded pages
+	if files < len(pages) {
+		return fmt.Errorf("chapter is incomplete: %d of %d pages downloaded", files, len(pages))
 	}
 
 	if err := packToCBZ(chapterCacheDir, cbzFileName); err != nil {

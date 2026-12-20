@@ -38,6 +38,7 @@ chapters without re-entering the URL.
 | `--password` | `MD_PASSWORD` | — | UI password (empty disables auth) |
 | `--auth-token` | `MD_AUTH_TOKEN` | — | mangalib auth token |
 | `--threads` | `MD_THREADS` | `4` | concurrent pages per chapter |
+| `--chapter-threads` | `MD_CHAPTER_THREADS` | `2` | concurrent chapters per job (`1` = sequential) |
 | `--max-jobs` | `MD_MAX_JOBS` | `2` | concurrent manga jobs |
 | `--valkey-addr` | `MD_VALKEY_ADDR` | — | valkey/redis address for tasks and settings storage |
 
@@ -48,8 +49,8 @@ marked failed). With `MD_VALKEY_ADDR` set, both are stored in valkey (the
 docker compose file runs a valkey container on an internal network only);
 otherwise they are kept in `data/jobs.json` and `data/settings.json`.
 
-Runtime settings (auth token, threads, max jobs, timeout, retry attempts,
-cache max age) are editable on the `/settings` page and apply immediately;
+Runtime settings (auth token, threads, chapter threads, max jobs, timeout,
+retry attempts, cache max age) are editable on the `/settings` page and apply immediately;
 the environment variables serve only as initial defaults on the first start.
 `MD_PASSWORD`, `MD_DEBUG`, `MD_ADDR` and `MD_DATA_DIR` are environment-only.
 

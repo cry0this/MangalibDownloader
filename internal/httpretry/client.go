@@ -108,9 +108,41 @@ func (c *Client) Do(ctx context.Context, timeout time.Duration, req *http.Reques
 	return resp, body, nil
 }
 
+// trackingWriter counts the bytes written to the underlying writer. When the
+// underlying writer supports Truncate, Stream calls reset() after a failed
+// attempt so the partial bytes are discarded instead of being left in front
+// of the retried body.
+type trackingWriter struct {
+	w io.Writer
+	n int64
+}
+
+func (t *trackingWriter) Write(p []byte) (int, error) {
+	n, err := t.w.Write(p)
+	t.n += int64(n)
+	return n, err
+}
+
+// reset removes the bytes written so far, when the underlying writer supports
+// truncation. It is a no-op for writers without Truncate: there a retried
+// body may still overlap stale bytes, but the downloader's output file is
+// recreated by its own per-attempt logic (see downloader.download).
+func (t *trackingWriter) reset() {
+	if tr, ok := t.w.(interface{ Truncate(int64) error }); ok {
+		_ = tr.Truncate(0)
+	}
+	t.n = 0
+}
+
 // Stream performs a request with retries and streams the response body into
 // dst instead of buffering it in memory. The caller remains responsible for
 // closing the response body.
+//
+// A retry never appends to a partially written body of a failed attempt:
+// when dst implements io.Seeker it is rewound to the start, and when it
+// implements Truncate the partial bytes are removed after a failed attempt.
+// For writers without either (e.g. bytes.Buffer) a retried body appends to
+// whatever the failed attempt left behind.
 func (c *Client) Stream(ctx context.Context, timeout time.Duration, req *http.Request, dst io.Writer) error {
 	c.logger.WithFields(logrus.Fields{
 		"method": req.Method,
@@ -134,10 +166,31 @@ func (c *Client) Stream(ctx context.Context, timeout time.Duration, req *http.Re
 				return fmt.Errorf("status code: %d", resp.StatusCode)
 			}
 
-			if _, err := io.Copy(dst, resp.Body); err != nil {
-				return err
+			// rewind a seekable dst to the start so a failed attempt never
+			// leaves stale bytes behind a retried body
+			if s, ok := dst.(io.WriteSeeker); ok {
+				if _, err := s.Seek(0, io.SeekStart); err != nil {
+					return err
+				}
 			}
 
+			// for a plain writer, route the body through a tracker that
+			// removes bytes written by a failed attempt before the next
+			// attempt starts
+			var tw *trackingWriter
+			var w io.Writer = dst
+			if _, seekable := dst.(io.WriteSeeker); !seekable {
+				tw = &trackingWriter{w: dst}
+				w = tw
+			}
+
+			if _, err := io.Copy(w, resp.Body); err != nil {
+				// discard the partial bytes so the next attempt starts clean
+				if tw != nil {
+					tw.reset()
+				}
+				return err
+			}
 			return nil
 		},
 		retry.Attempts(c.retryAttempts),

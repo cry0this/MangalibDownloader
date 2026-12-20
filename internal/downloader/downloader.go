@@ -64,7 +64,12 @@ func NewDownloader(opts DownloaderOpts) *Downloader {
 	}
 }
 
-func (d Downloader) Download(ctx context.Context, directory string, urls map[int64]string) error {
+// Download downloads all pages into directory and reports how many files
+// actually ended up on disk. A nil error means every page was downloaded or
+// was already present; callers can compare the count with len(urls) to
+// detect missing pages (e.g. an unknown content type saved as .jpg while
+// another file with the same stem already existed).
+func (d Downloader) Download(ctx context.Context, directory string, urls map[int64]string) (int, error) {
 	guard := make(chan struct{}, d.threadsLimit)
 
 	var bar *progressbar.ProgressBar
@@ -102,7 +107,20 @@ func (d Downloader) Download(ctx context.Context, directory string, urls map[int
 		}
 	}
 
-	return resultError
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return 0, fmt.Errorf("failed to read download directory: %w", err)
+	}
+
+	// count only regular files: subdirectories must not mask missing pages
+	files := 0
+	for _, e := range entries {
+		if !e.IsDir() {
+			files++
+		}
+	}
+
+	return files, resultError
 }
 
 func sortedKeys(m map[int64]string) []int64 {
@@ -160,15 +178,6 @@ func (d Downloader) download(ctx context.Context, url, filePrefix string) error 
 		}
 	}
 
-	file, err := os.Create(fileName)
-	if err != nil {
-		d.logger.WithFields(logrus.Fields{
-			"file": fileName,
-		}).WithError(err).Error("failed to create file")
-		return err
-	}
-	defer file.Close()
-
 	getReq, err := d.buildRequest(url, http.MethodGet)
 	if err != nil {
 		d.logger.WithFields(logrus.Fields{
@@ -178,22 +187,12 @@ func (d Downloader) download(ctx context.Context, url, filePrefix string) error 
 	}
 
 	// stream the response body straight to the file instead of buffering it
-	if err := d.http.Stream(ctx, d.timeout, getReq, file); err != nil {
-		file.Close()
+	if err := d.streamToFile(ctx, fileName, getReq); err != nil {
 		// remove the partial file so a failed download leaves nothing behind
 		os.Remove(fileName)
 		d.logger.WithFields(logrus.Fields{
 			"url": url,
 		}).WithError(err).Error("failed to download")
-		return err
-	}
-
-	if err := file.Sync(); err != nil {
-		file.Close()
-		os.Remove(fileName)
-		d.logger.WithFields(logrus.Fields{
-			"file": fileName,
-		}).WithError(err).Error("failed to sync file")
 		return err
 	}
 
@@ -203,6 +202,31 @@ func (d Downloader) download(ctx context.Context, url, filePrefix string) error 
 	}).Info("file downloaded")
 
 	return nil
+}
+
+// streamToFile streams the request body into the named file, opening it with
+// O_TRUNC so every Stream retry rewrites the file from the start and a
+// partially written body from a failed attempt never remains in front of the
+// retried one.
+func (d Downloader) streamToFile(ctx context.Context, fileName string, req *http.Request) error {
+	file, err := os.OpenFile(fileName, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
+	if err != nil {
+		return err
+	}
+
+	// stream the response body straight to the file
+	streamErr := d.http.Stream(ctx, d.timeout, req, file)
+
+	syncErr := file.Sync()
+	closeErr := file.Close()
+
+	if streamErr != nil {
+		return streamErr
+	}
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
 }
 
 func (d Downloader) buildRequest(url, method string) (*http.Request, error) {

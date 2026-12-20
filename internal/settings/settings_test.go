@@ -17,12 +17,13 @@ func TestFileStoreRoundTrip(t *testing.T) {
 	}
 
 	want := Values{
-		AuthToken:     "tok",
-		Threads:       4,
-		MaxJobs:       2,
-		Timeout:       10,
-		RetryAttempts: 5,
-		CacheMaxAge:   24 * time.Hour,
+		AuthToken:      "tok",
+		Threads:        4,
+		ChapterThreads: 2,
+		MaxJobs:        2,
+		Timeout:        10,
+		RetryAttempts:  5,
+		CacheMaxAge:    24 * time.Hour,
 	}
 	if err := store.Set(ctx, want); err != nil {
 		t.Fatal(err)
@@ -41,7 +42,7 @@ func TestManagerLoadsDefaultsAndPersists(t *testing.T) {
 	store := NewFileStore(dir + "/settings.json")
 	ctx := context.Background()
 
-	defaults := Values{Threads: 4, MaxJobs: 2, Timeout: 5, RetryAttempts: 3, CacheMaxAge: time.Hour}
+	defaults := Values{Threads: 4, ChapterThreads: 2, MaxJobs: 2, Timeout: 5, RetryAttempts: 3, CacheMaxAge: time.Hour}
 	m, err := NewManager(ctx, store, defaults)
 	if err != nil {
 		t.Fatal(err)
@@ -55,7 +56,7 @@ func TestManagerLoadsDefaultsAndPersists(t *testing.T) {
 	}
 
 	// update applies and persists
-	updated := Values{Threads: 8, MaxJobs: 3, Timeout: 15, RetryAttempts: 7, CacheMaxAge: 48 * time.Hour, AuthToken: "x"}
+	updated := Values{Threads: 8, ChapterThreads: 3, MaxJobs: 3, Timeout: 15, RetryAttempts: 7, CacheMaxAge: 48 * time.Hour, AuthToken: "x"}
 	if err := m.Set(ctx, updated); err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +69,7 @@ func TestManagerLoadsDefaultsAndPersists(t *testing.T) {
 	}
 
 	// invalid values are rejected and do not change state
-	if err := m.Set(ctx, Values{Threads: 0, MaxJobs: 1, Timeout: 1, RetryAttempts: 1, CacheMaxAge: time.Hour}); err == nil {
+	if err := m.Set(ctx, Values{Threads: 0, ChapterThreads: 1, MaxJobs: 1, Timeout: 1, RetryAttempts: 1, CacheMaxAge: time.Hour}); err == nil {
 		t.Error("expected validation error")
 	}
 	if m.Values() != updated {
@@ -77,7 +78,7 @@ func TestManagerLoadsDefaultsAndPersists(t *testing.T) {
 }
 
 func TestValidate(t *testing.T) {
-	good := Values{Threads: 1, MaxJobs: 1, Timeout: 1, RetryAttempts: 1, CacheMaxAge: time.Second}
+	good := Values{Threads: 1, ChapterThreads: 1, MaxJobs: 1, Timeout: 1, RetryAttempts: 1, CacheMaxAge: time.Second}
 	if err := Validate(good); err != nil {
 		t.Errorf("valid values rejected: %v", err)
 	}
@@ -85,5 +86,10 @@ func TestValidate(t *testing.T) {
 	bad.Threads = 0
 	if err := Validate(bad); err == nil {
 		t.Error("zero threads must be invalid")
+	}
+	bad = good
+	bad.ChapterThreads = 0
+	if err := Validate(bad); err == nil {
+		t.Error("zero chapter threads must be invalid")
 	}
 }
