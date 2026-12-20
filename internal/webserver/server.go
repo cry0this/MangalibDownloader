@@ -76,6 +76,8 @@ func NewServer(opts Options, store *jobs.Store) (*Server, error) {
 	funcMap := template.FuncMap{
 		"formatDur": func(d time.Duration) string { return d.String() },
 	}
+	// i18n.js.html is a shared JS partial, not a page: every page includes
+	// it with {{template "i18n.js.html" .}}
 	tmpl, err := template.New("").Funcs(funcMap).ParseFS(templateFS, "templates/*.html")
 	if err != nil {
 		return nil, fmt.Errorf("parsing templates: %w", err)

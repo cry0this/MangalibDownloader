@@ -26,12 +26,17 @@ button.ghost{background:#2a2a2a;border:1px solid #444}
 .empty{color:#888;padding:1rem}
 .status-line{margin:.8rem 0;font-size:.9rem;color:#aaa}
 .err{color:#ff6b6b}
+.lang-switch a{color:#888;text-decoration:none;margin:0 .1rem}
+.lang-switch a.active{color:#4a7dff;font-weight:600}
 </style>
 </head>
 <body>
-<p><a href="/">← Back to jobs</a></p>
-<div id="content"><p class="empty">Loading…</p></div>
+<p><a href="/" data-i18n="backToJobs">← Back to jobs</a> · <span id="langSlot"></span></p>
+<div id="content"><p class="empty"></p></div>
 
+<script>
+{{template "i18n.js.html" .}}
+</script>
 <script>
 const params = new URLSearchParams(location.search);
 const url = params.get('url') || '';
@@ -40,13 +45,13 @@ const $content = document.getElementById('content');
 function esc(s){const d=document.createElement('div');d.textContent=s;return d.innerHTML}
 
 async function load(){
-  if (!url){ $content.innerHTML='<p class="empty">No URL provided.</p>'; return; }
+  if (!url){ $content.innerHTML='<p class="empty">'+esc(t('noUrlProvided'))+'</p>'; return; }
   try {
     const r = await fetch('/api/manga/preview?url='+encodeURIComponent(url));
     if (!r.ok) throw new Error(await r.text());
     render(await r.json());
   } catch(e){
-    $content.innerHTML='<p class="err">Failed to load manga: '+esc(e.message)+'</p>';
+    $content.innerHTML='<p class="err">'+esc(t('failedToLoadManga', {msg: e.message}))+'</p>';
   }
 }
 
@@ -75,19 +80,19 @@ function renderChapters(preselect){
   let rows = visibleChapters().map(({c,i})=>{
     const label = 'Vol '+esc(c.volume)+' · Ch '+esc(c.number)+(c.name?' — '+esc(c.name):'');
     if (c.downloaded){
-      return '<label class="downloaded" title="already downloaded"><input type="checkbox" value="'+i+'" disabled> ✓ '+label+'</label>';
+      return '<label class="downloaded" title="'+esc(t('alreadyDownloaded'))+'"><input type="checkbox" value="'+i+'" disabled> ✓ '+label+'</label>';
     }
     if (c.cleared){
-      return '<label class="cleared" title="downloaded before, file removed by cache cleanup"><input type="checkbox" value="'+i+'"> ↺ '+label+'</label>';
+      return '<label class="cleared" title="'+esc(t('clearedHint'))+'"><input type="checkbox" value="'+i+'"> ↺ '+label+'</label>';
     }
     return '<label><input type="checkbox" value="'+i+'"'+(preselect&&preselect.has(c.index)?' checked':'')+'> '+label+'</label>';
   }).join('');
-  if (!rows) rows = '<div class="empty">No chapters found for this translation</div>';
+  if (!rows) rows = '<div class="empty">'+esc(t('noChaptersForTranslation'))+'</div>';
   $ch.innerHTML = rows;
 }
 
 function render(m){
-  const title = [m.rus_name, m.name].filter(Boolean).join(' / ') || 'Unknown';
+  const title = [m.rus_name, m.name].filter(Boolean).join(' / ') || t('unknown');
   chapters = m.chapters || [];
 
   // translation team selector; hidden for single-team manga
@@ -97,7 +102,7 @@ function render(m){
     const opts = branches.map(b=>
       '<option value="'+b.branch_id+'">'+esc(b.team_name)+' ('+b.chapter_count+' ch)</option>'
     ).join('');
-    branchSel = '<div class="controls"><span>Translation</span><select id="branch">'+opts+'</select></div>';
+    branchSel = '<div class="controls"><span>'+esc(t('translation'))+'</span><select id="branch">'+opts+'</select></div>';
   }
 
   $content.innerHTML =
@@ -108,11 +113,11 @@ function render(m){
         '<div class="sub">'+esc(m.status||'')+' · <a href="'+esc(url)+'" target="_blank">mangalib.me</a></div>'+
         branchSel+
         '<div class="controls">'+
-          '<button class="ghost" id="selectAll">Select all</button>'+
-          '<button class="ghost" id="selectNone">None</button>'+
-          '<button class="ghost" id="refresh">↻ Refresh chapters</button>'+
-          '<span>from chapter</span><input type="number" id="from" min="0" value="0" title="1-based chapter number: everything from this chapter onwards is selected" style="width:80px">'+
-          '<button id="download">Download selected</button>'+
+          '<button class="ghost" id="selectAll">'+esc(t('selectAll'))+'</button>'+
+          '<button class="ghost" id="selectNone">'+esc(t('selectNone'))+'</button>'+
+          '<button class="ghost" id="refresh">'+esc(t('refreshChapters'))+'</button>'+
+          '<span>'+esc(t('fromChapter'))+'</span><input type="number" id="from" min="0" value="0" title="'+esc(t('fromChapterTitle'))+'" style="width:80px">'+
+          '<button id="download">'+esc(t('downloadSelected'))+'</button>'+
         '</div>'+
         '<div class="status-line" id="statusLine"></div>'+
         '<div class="chapters" id="chapters"></div>'+
@@ -128,7 +133,7 @@ function render(m){
     branchEl.onchange = async () => {
       selectedBranch = parseInt(branchEl.value)||0;
       const $status = document.getElementById('statusLine');
-      $status.textContent = 'Loading…';
+      $status.textContent = t('loading');
       try {
         const r = await fetch('/api/manga/preview?url='+encodeURIComponent(url)+'&branch_id='+selectedBranch);
         if (!r.ok) throw new Error(await r.text());
@@ -138,7 +143,7 @@ function render(m){
         renderChapters(null);
         $status.textContent = '';
       } catch(e){
-        $status.innerHTML='<span class="err">Failed: '+esc(e.message)+'</span>';
+        $status.innerHTML='<span class="err">'+esc(t('failed', {msg: e.message}))+'</span>';
       }
     };
   }
@@ -158,7 +163,7 @@ function render(m){
   // not present before (newly released ones)
   document.getElementById('refresh').onclick = async () => {
     const $status = document.getElementById('statusLine');
-    $status.textContent = 'Refreshing…';
+    $status.textContent = t('refreshing');
     try {
       const r = await fetch('/api/manga/preview?url='+encodeURIComponent(url));
       if (!r.ok) throw new Error(await r.text());
@@ -171,10 +176,10 @@ function render(m){
       branches = fresh.branches || branches;
       renderChapters(newOnes);
       $status.textContent = newOnes.size
-        ? newOnes.size+' new chapter(s) selected'
-        : 'No new chapters';
+        ? t('newChaptersSelected', {n: newOnes.size})
+        : t('noNewChapters');
     } catch(e){
-      $status.innerHTML='<span class="err">Refresh failed: '+esc(e.message)+'</span>';
+      $status.innerHTML='<span class="err">'+esc(t('refreshFailed', {msg: e.message}))+'</span>';
     }
   };
 
@@ -192,7 +197,7 @@ function render(m){
       for (let i=from-1;i<chapters.length;i++) set.add(i);
     }
     const indices = Array.from(set).sort((a,b)=>a-b);
-    if (!indices.length){ $status.textContent='Select at least one chapter'; return; }
+    if (!indices.length){ $status.textContent=t('selectAtLeastOne'); return; }
 
     // split into contiguous ranges; each range becomes one job
     const ranges = [];
@@ -207,7 +212,7 @@ function render(m){
     ranges.push([start, prev]);
 
     for (const [lo, hi] of ranges){
-      $status.textContent = 'Queueing…';
+      $status.textContent = t('queueing');
       // re-download chapters that are already on disk
       const force = indices.some(i=>chapters[i].downloaded);
       const branchEl = document.getElementById('branch');
@@ -219,6 +224,14 @@ function render(m){
     location.href='/';
   };
 }
+
+// apply translations to static elements and wire the language switcher
+function applyStaticI18n(){
+  document.querySelectorAll('[data-i18n]').forEach(el=>{ el.textContent = t(el.dataset.i18n); });
+}
+applyStaticI18n();
+document.getElementById('langSlot').innerHTML = langSwitchHTML();
+wireLangSwitch();
 
 load();
 </script>

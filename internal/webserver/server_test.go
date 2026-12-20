@@ -1,8 +1,12 @@
 package webserver
 
 import (
+	"bytes"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/sirupsen/logrus"
 
 	"github.com/cry0this/MangalibDownloader/internal/jobs"
 )
@@ -82,6 +86,59 @@ func TestNormalizeURL(t *testing.T) {
 	for in, want := range tests {
 		if got := normalizeURL(in); got != want {
 			t.Errorf("normalizeURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestTemplatesLocalize verifies that every page template includes the
+// shared i18n partial and that the rendered pages contain the language
+// switcher and localized strings in both languages.
+func TestTemplatesLocalize(t *testing.T) {
+	srv, err := NewServer(Options{Logger: logrus.New()}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, name := range []string{"index.html", "login.html", "manga.html", "settings.html"} {
+		var buf bytes.Buffer
+		err := srv.tmpl.ExecuteTemplate(&buf, name, map[string]any{
+			"AuthOn":         false,
+			"CacheMaxAge":    "24h",
+			"CacheMaxAgeSec": 86400,
+		})
+		if err != nil {
+			t.Fatalf("rendering %s: %v", name, err)
+		}
+		out := buf.String()
+		if !strings.Contains(out, "I18N") {
+			t.Errorf("%s: i18n partial not included", name)
+		}
+		// the partial must be wrapped in script tags: html/template escapes
+		// the content of .js.html files as text, so an unwrapped include
+		// would render the JavaScript as visible page text
+		blocks := strings.Count(out, "<script>")
+		if blocks != 2 {
+			t.Errorf("%s: expected 2 script blocks (i18n + page), got %d", name, blocks)
+		}
+		if i := strings.Index(out, "<script>"); i >= 0 {
+			seg := out[i:]
+			if j := strings.Index(seg, "I18N"); j >= 0 && !strings.Contains(seg[:j], ">") {
+				t.Errorf("%s: i18n code appears outside script tags", name)
+			}
+		}
+		if name == "index.html" {
+			// the show-all toggle must keep the chapter count in its label
+			// in both states, otherwise the count disappears after hiding
+			// the expanded chapter list
+			if !strings.Contains(out, "data-count=") {
+				t.Errorf("%s: toggle missing data-count attribute", name)
+			}
+			if !strings.Contains(out, "+' ('+a.dataset.count+')'") {
+				t.Errorf("%s: toggle label does not keep the count when hiding", name)
+			}
+		}
+		if !strings.Contains(out, "langSlot") {
+			t.Errorf("%s: language switcher slot missing", name)
 		}
 	}
 }

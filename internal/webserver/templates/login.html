@@ -10,14 +10,28 @@ body{font-family:system-ui,sans-serif;background:#111;color:#eee;display:flex;al
 input{width:100%;padding:.5rem;margin:.5rem 0;box-sizing:border-box;background:#2a2a2a;border:1px solid #444;color:#eee;border-radius:4px}
 button{width:100%;padding:.5rem;background:#4a7dff;border:0;color:#fff;border-radius:4px;cursor:pointer}
 .error{color:#ff6b6b;font-size:.9rem}
+.lang-switch a{color:#888;text-decoration:none;margin:0 .1rem}
+.lang-switch a.active{color:#4a7dff;font-weight:600}
 </style>
 </head>
 <body>
 <form class="card" method="post" action="/login">
-<h2>Mangalib Downloader</h2>
+<h2 data-i18n="mangalibDownloader">Mangalib Downloader</h2>
 {{if .Error}}<p class="error">{{.Error}}</p>{{end}}
-<input type="password" name="password" placeholder="Password" autofocus>
-<button type="submit">Login</button>
+<input type="password" name="password" data-i18n-placeholder="password" placeholder="Password" autofocus>
+<button type="submit" data-i18n="login">Login</button>
 </form>
+<p style="margin-top:1rem;font-size:.85rem"><span id="langSlot"></span></p>
+
+<script>
+{{template "i18n.js.html" .}}
+</script>
+<script>
+// apply translations to static elements and wire the language switcher
+document.querySelectorAll('[data-i18n]').forEach(el=>{ el.textContent = t(el.dataset.i18n); });
+document.querySelectorAll('[data-i18n-placeholder]').forEach(el=>{ el.placeholder = t(el.dataset.i18nPlaceholder); });
+document.getElementById('langSlot').innerHTML = langSwitchHTML();
+wireLangSwitch();
+</script>
 </body>
 </html>

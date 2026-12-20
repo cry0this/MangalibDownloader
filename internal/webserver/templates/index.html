@@ -41,22 +41,27 @@ button.danger{background:#c0392b}
 .progress-bar{height:100%;background:#2980b9;border-radius:9px;transition:width .5s ease}
 .progress-label{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:.75rem;color:#eee}
 .empty{color:#888;padding:2rem;text-align:center}
+.lang-switch a{color:#888;text-decoration:none;margin:0 .1rem}
+.lang-switch a.active{color:#4a7dff;font-weight:600}
 </style>
 </head>
 <body>
 <header>
 <h1>Mangalib Downloader</h1>
-<nav><a href="/settings">Settings</a>{{if .AuthOn}} · <a href="/logout">Logout</a>{{end}}</nav>
+<nav><span id="langSlot"></span> · <a href="/settings" data-i18n="settings">Settings</a>{{if .AuthOn}} · <a href="/logout" data-i18n="logout">Logout</a>{{end}}</nav>
 </header>
 
 <form class="add" id="addForm">
 <input type="url" id="url" placeholder="https://mangalib.me/ru/manga/..." required style="flex:1;min-width:300px">
-<button type="submit">Open manga page</button>
-<button type="button" class="small ghost" id="cleanupBtn" title="delete CBZ files and history of finished downloads older than the cache age">Clear cache</button>
+<button type="submit" data-i18n="openMangaPage">Open manga page</button>
+<button type="button" class="small ghost" id="cleanupBtn" data-i18n-title="clearCache" title="delete CBZ files and history of finished downloads older than the cache age">Clear cache</button>
 </form>
 
-<div id="mangaList"><p class="empty">No downloads yet</p></div>
+<div id="mangaList"><p class="empty"></p></div>
 
+<script>
+{{template "i18n.js.html" .}}
+</script>
 <script>
 const $list = document.getElementById('mangaList');
 
@@ -114,7 +119,7 @@ function chipClass(c){
 // chipTitle builds a tooltip for a chapter chip.
 function chipTitle(c){
   if (c.status === 'failed' && c.error) return c.error;
-  if (c.status === 'cleared') return 'file deleted by cache cleanup — download again from the manga page';
+  if (c.status === 'cleared') return t('clearedHint');
   return c.updated_at || '';
 }
 
@@ -154,10 +159,10 @@ function compactChapters(chapters){
       parts.push(nums[i] === nums[j] ? String(nums[i]) : nums[i]+'–'+nums[j]);
       i = j + 1;
     }
-    labels.push('<span class="chip cleared" title="files deleted by cache cleanup — download again from the manga page">↺ Ch '+parts.join(', ')+' ('+cleared.length+')</span>');
+    labels.push('<span class="chip cleared" title="'+esc(t('clearedHint'))+'">↺ Ch '+parts.join(', ')+' ('+cleared.length+')</span>');
   } else {
     for (const c of cleared){
-      labels.push('<span class="chip cleared" title="file deleted by cache cleanup — download again from the manga page">↺ '+esc(c.name)+'</span>');
+      labels.push('<span class="chip cleared" title="'+esc(t('clearedHint'))+'">↺ '+esc(c.name)+'</span>');
     }
   }
 
@@ -234,7 +239,7 @@ function renderManga(groups){
   lastJson = json;
 
   if (!groups.length){
-    $list.innerHTML = '<p class="empty">No downloads yet</p>';
+    $list.innerHTML = '<p class="empty">'+esc(t('noDownloadsYet'))+'</p>';
     return;
   }
 
@@ -249,13 +254,13 @@ function renderManga(groups){
       (g.chapters||[]).every(c=>c.status === 'cleared' || c.status === 'failed');
     let status;
     if (g.status === 'running'){
-      status = '<span class="status running">downloading…</span>';
+      status = '<span class="status running">'+esc(t('downloading'))+'</span>';
     } else if (hasFailed){
-      status = '<span class="status failed">has errors</span>';
+      status = '<span class="status failed">'+esc(t('hasErrors'))+'</span>';
     } else if (allCleared){
-      status = '<span class="status cleared">cache cleared</span>';
+      status = '<span class="status cleared">'+esc(t('cacheCleared'))+'</span>';
     } else {
-      status = '<span class="status done">downloaded</span>';
+      status = '<span class="status done">'+esc(t('downloaded'))+'</span>';
     }
 
     const chips = compactChapters(g.chapters||[]).join('');
@@ -293,7 +298,7 @@ function renderManga(groups){
             bars.push(
               '<div class="progress-chName done">'+esc(c.name)+' ✓</div>'+
               '<div class="progress-wrap"><div class="progress-bar done" style="width:100%"></div>'+
-              '<div class="progress-label">'+cTotal+' / '+cTotal+' pages</div></div>');
+              '<div class="progress-label">'+cTotal+' / '+cTotal+' '+esc(t('pages'))+'</div></div>');
           }
         } else if (c.status === 'running' || c.status === 'pending'){
           if (cTotal > 0){
@@ -301,12 +306,12 @@ function renderManga(groups){
             bars.push(
               '<div class="progress-chName">'+esc(c.name)+'</div>'+
               '<div class="progress-wrap"><div class="progress-bar" style="width:'+cPct+'%"></div>'+
-              '<div class="progress-label">'+cDone+' / '+cTotal+' pages ('+cPct+'%)</div></div>');
+              '<div class="progress-label">'+cDone+' / '+cTotal+' '+esc(t('pages'))+' ('+cPct+'%)</div></div>');
           } else {
             // page count not known yet
             bars.push(
               '<div class="progress-chName">'+esc(c.name)+'</div>'+
-              '<div class="progress-wrap"><div class="progress-label">preparing…</div></div>');
+              '<div class="progress-wrap"><div class="progress-label">'+esc(t('preparing'))+'</div></div>');
           }
         }
       }
@@ -325,39 +330,41 @@ function renderManga(groups){
       if (grandTotal > 0){
         const pct = Math.round(grandDone*100/grandTotal);
         progress +=
-          '<div class="progress-chName">overall</div>'+
+          '<div class="progress-chName">'+esc(t('overall'))+'</div>'+
           '<div class="progress-wrap"><div class="progress-bar" style="width:'+pct+'%"></div>'+
-          '<div class="progress-label">'+grandDone+' / '+grandTotal+' pages ('+pct+'%)</div></div>';
+          '<div class="progress-label">'+grandDone+' / '+grandTotal+' '+esc(t('pages'))+' ('+pct+'%)</div></div>';
       }
     }
 
     const count = (g.chapters||[]).length;
+    const hidden = count > 4 ? ' hidden' : '';
     const toggle = count > 4
-      ? ' <a href="#" class="toggle" data-target="tg_'+gid(g)+'">show all ('+count+')</a>'
+      ? ' <a href="#" class="toggle" data-target="tg_'+gid(g)+'" data-count="'+count+'">'+esc(t('showAll'))+' ('+count+')</a>'
       : '';
 
     const actions =
-      '<button class="small ghost" onclick="moreChapters(\''+g.url.replace(/\\/g,"\\\\").replace(/'/g,"\\'")+'\')">More chapters</button> ';
+      '<button class="small ghost" onclick="moreChapters(\''+g.url.replace(/\\/g,"\\\\").replace(/'/g,"\\'")+'\')">'+esc(t('moreChapters'))+'</button> ';
 
     return '<div class="manga">'+
       '<div class="manga-head"><div>'+
         '<div class="manga-title">'+esc(title)+'</div>'+
-        '<div class="manga-meta"><a href="'+esc(g.url)+'" target="_blank">mangalib.me</a> · updated '+new Date(g.updated_at).toLocaleString()+'</div>'+
+        '<div class="manga-meta"><a href="'+esc(g.url)+'" target="_blank">mangalib.me</a> · '+esc(t('updated'))+' '+new Date(g.updated_at).toLocaleString()+'</div>'+
       '</div><div>'+status+' '+actions+toggle+'</div></div>'+
       err+
       progress+
       '<div class="chips">'+chips+'</div>'+
-      (count > 4 ? '<div class="chips hidden" id="tg_'+gid(g)+'">'+allChips+'</div>' : '')+
+      (count > 4 ? '<div class="chips'+hidden+'" id="tg_'+gid(g)+'">'+allChips+'</div>' : '')+
     '</div>';
   }).join('');
 
-  // wire show-all toggles
+  // wire show-all toggles; the chapter count stays in the label in both
+  // states so it is visible after collapsing the list again
   $list.querySelectorAll('.toggle').forEach(a=>{
     a.onclick = e => {
       e.preventDefault();
       const el = document.getElementById(a.dataset.target);
-      const hidden = el.classList.toggle('hidden');
-      a.textContent = hidden ? 'show all' : 'hide';
+      const nowHidden = el.classList.toggle('hidden');
+      a.textContent = (nowHidden ? t('showAll') : t('hide'))+' ('+a.dataset.count+')';
     };
   });
 }
@@ -391,25 +398,34 @@ function formatAge(sec){
 
 const $cleanup = document.getElementById('cleanupBtn');
 const cacheAgeLabel = formatAge({{.CacheMaxAgeSec}});
-$cleanup.textContent = 'Clear cache ('+cacheAgeLabel+'+)';
+$cleanup.textContent = t('clearCache')+' ('+cacheAgeLabel+'+)';
 
 $cleanup.addEventListener('click',async ()=>{
-  if (!confirm('Удалить файлы загрузок старше '+cacheAgeLabel+'? История сохранится, главы можно будет скачать заново.')) return;
+  if (!confirm(t('confirmClearCache', {age: cacheAgeLabel}))) return;
   $cleanup.disabled = true;
   try {
     const r = await fetch('/api/cache/cleanup', {method:'POST'});
     const data = await r.json();
-    $cleanup.textContent = 'Очищено глав: ' + (data.chapters||0);
+    $cleanup.textContent = t('cleanedChapters', {n: data.chapters||0});
   } catch(e) {
-    $cleanup.textContent = 'Ошибка';
+    $cleanup.textContent = t('cleanupError');
   }
-  setTimeout(()=>{$cleanup.disabled=false;$cleanup.textContent='Clear cache ('+cacheAgeLabel+'+)';refresh();}, 3000);
+  setTimeout(()=>{$cleanup.disabled=false;$cleanup.textContent=t('clearCache')+' ('+cacheAgeLabel+'+)';refresh();}, 3000);
 });
+
+// apply translations to static elements carrying data-i18n attributes
+function applyStaticI18n(){
+  document.querySelectorAll('[data-i18n]').forEach(el=>{ el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-i18n-title]').forEach(el=>{ el.title = t(el.dataset.i18nTitle); });
+}
 
 // live updates via SSE
 const es = new EventSource('/api/events');
 es.onmessage = e => renderManga(JSON.parse(e.data));
 
+applyStaticI18n();
+document.getElementById('langSlot').innerHTML = langSwitchHTML();
+wireLangSwitch();
 refresh();
 </script>
 </body>

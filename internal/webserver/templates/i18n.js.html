@@ -1,0 +1,168 @@
+// Shared i18n for all UI pages: EN/RU dictionary, t() lookup with
+// interpolation, and a language switch persisted in localStorage.
+// Loaded before page scripts via template inclusion.
+
+const I18N = {
+  en: {
+    // common
+    settings: 'Settings',
+    logout: 'Logout',
+    backToJobs: '← Back to jobs',
+    login: 'Login',
+    password: 'Password',
+    mangalibDownloader: 'Mangalib Downloader',
+    // index
+    noDownloadsYet: 'No downloads yet',
+    openMangaPage: 'Open manga page',
+    clearCache: 'Clear cache',
+    moreChapters: 'More chapters',
+    showAll: 'show all',
+    hide: 'hide',
+    downloading: 'downloading…',
+    hasErrors: 'has errors',
+    cacheCleared: 'cache cleared',
+    downloaded: 'downloaded',
+    overall: 'overall',
+    pages: 'pages',
+    preparing: 'preparing…',
+    updated: 'updated',
+    confirmClearCache: 'Delete downloads older than {age}? History is kept, chapters can be downloaded again.',
+    cleanedChapters: 'Chapters cleaned: {n}',
+    cleanupError: 'Error',
+    // manga page
+    loading: 'Loading…',
+    noUrlProvided: 'No URL provided.',
+    failedToLoadManga: 'Failed to load manga: {msg}',
+    noChaptersForTranslation: 'No chapters found for this translation',
+    alreadyDownloaded: 'already downloaded',
+    clearedHint: 'downloaded before, file removed by cache cleanup',
+    translation: 'Translation',
+    selectAll: 'Select all',
+    selectNone: 'None',
+    refreshChapters: '↻ Refresh chapters',
+    fromChapter: 'from chapter',
+    fromChapterTitle: '1-based chapter number: everything from this chapter onwards is selected',
+    downloadSelected: 'Download selected',
+    refreshing: 'Refreshing…',
+    newChaptersSelected: '{n} new chapter(s) selected',
+    noNewChapters: 'No new chapters',
+    refreshFailed: 'Refresh failed: {msg}',
+    failed: 'Failed: {msg}',
+    selectAtLeastOne: 'Select at least one chapter',
+    queueing: 'Queueing…',
+    unknown: 'Unknown',
+    // settings page
+    settingsTitle: 'Settings',
+    authToken: 'mangalib auth token',
+    authTokenHint: 'token for restricted chapters',
+    threads: 'concurrent page downloads per chapter (threads)',
+    chapterThreads: 'concurrent chapter downloads per job (chapter threads)',
+    chapterThreadsHint: 'how many chapters of one manga download in parallel; 1 = strictly sequential',
+    maxJobs: 'concurrent manga downloads (max jobs)',
+    timeout: 'request timeout, seconds',
+    retryAttempts: 'retry attempts',
+    cacheMaxAge: 'cache max age (e.g. 24h, 90m)',
+    cacheMaxAgeHint: 'finished downloads older than this can be removed via "Clear cache"',
+    save: 'Save',
+    saved: 'Saved',
+    error: 'Error',
+    settingsNotAvailable: 'Settings editing is not available.',
+    settingsNote: 'Changes apply immediately and are persisted to valkey (or <code>settings.json</code> in the data directory when valkey is not configured). Environment variables (<code>MD_THREADS</code>, <code>MD_CHAPTER_THREADS</code>, <code>MD_AUTH_TOKEN</code>, …) serve only as initial defaults; afterwards the stored values take precedence. <code>MD_PASSWORD</code>, <code>MD_DEBUG</code>, <code>MD_ADDR</code> and <code>MD_DATA_DIR</code> are environment-only and not editable here.',
+  },
+  ru: {
+    settings: 'Настройки',
+    logout: 'Выйти',
+    backToJobs: '← Назад к загрузкам',
+    login: 'Войти',
+    password: 'Пароль',
+    mangalibDownloader: 'Mangalib Downloader',
+    noDownloadsYet: 'Загрузок пока нет',
+    openMangaPage: 'Открыть страницу манги',
+    clearCache: 'Очистить кэш',
+    moreChapters: 'Ещё главы',
+    showAll: 'показать все',
+    hide: 'скрыть',
+    downloading: 'загрузка…',
+    hasErrors: 'есть ошибки',
+    cacheCleared: 'кэш очищен',
+    downloaded: 'загружено',
+    overall: 'всего',
+    pages: 'стр.',
+    preparing: 'подготовка…',
+    updated: 'обновлено',
+    confirmClearCache: 'Удалить загрузки старше {age}? История сохранится, главы можно будет скачать заново.',
+    cleanedChapters: 'Очищено глав: {n}',
+    cleanupError: 'Ошибка',
+    loading: 'Загрузка…',
+    noUrlProvided: 'URL не указан.',
+    failedToLoadManga: 'Не удалось загрузить мангу: {msg}',
+    noChaptersForTranslation: 'Для этого перевода глав не найдено',
+    alreadyDownloaded: 'уже загружено',
+    clearedHint: 'загружено раньше, файл удалён очисткой кэша',
+    translation: 'Перевод',
+    selectAll: 'Выбрать все',
+    selectNone: 'Ничего',
+    refreshChapters: '↻ Обновить главы',
+    fromChapter: 'с главы',
+    fromChapterTitle: 'номер главы с 1: выбирается всё начиная с этой главы',
+    downloadSelected: 'Скачать выбранные',
+    refreshing: 'Обновление…',
+    newChaptersSelected: 'Выбрано новых глав: {n}',
+    noNewChapters: 'Новых глав нет',
+    refreshFailed: 'Не удалось обновить: {msg}',
+    failed: 'Ошибка: {msg}',
+    selectAtLeastOne: 'Выберите хотя бы одну главу',
+    queueing: 'Постановка в очередь…',
+    unknown: 'Неизвестно',
+    settingsTitle: 'Настройки',
+    authToken: 'auth token mangalib',
+    authTokenHint: 'токен для закрытых глав',
+    threads: 'параллельных загрузок страниц внутри главы (threads)',
+    chapterThreads: 'параллельных загрузок глав внутри джобы (chapter threads)',
+    chapterThreadsHint: 'сколько глав одной манги качается параллельно; 1 = строго последовательно',
+    maxJobs: 'параллельных загрузок манги (max jobs)',
+    timeout: 'таймаут запросов, секунд',
+    retryAttempts: 'число повторов запросов',
+    cacheMaxAge: 'макс. возраст кэша (например 24h, 90m)',
+    cacheMaxAgeHint: 'завершённые загрузки старше этого могут быть удалены кнопкой «Очистить кэш»',
+    save: 'Сохранить',
+    saved: 'Сохранено',
+    error: 'Ошибка',
+    settingsNotAvailable: 'Редактирование настроек недоступно.',
+    settingsNote: 'Изменения применяются сразу и сохраняются в valkey (или в <code>settings.json</code> в каталоге данных, если valkey не настроен). Переменные окружения (<code>MD_THREADS</code>, <code>MD_CHAPTER_THREADS</code>, <code>MD_AUTH_TOKEN</code>, …) служат только начальными значениями; далее приоритет у сохранённых. <code>MD_PASSWORD</code>, <code>MD_DEBUG</code>, <code>MD_ADDR</code> и <code>MD_DATA_DIR</code> задаются только через окружение и здесь не редактируются.',
+  },
+};
+
+let lang = localStorage.getItem('md_lang');
+if (lang !== 'ru' && lang !== 'en'){
+  lang = (navigator.language || '').toLowerCase().startsWith('ru') ? 'ru' : 'en';
+}
+document.documentElement.lang = lang;
+
+// t returns the localized string for key, replacing {name} placeholders
+// with the values of the params object.
+function t(key, params){
+  let s = (I18N[lang] && I18N[lang][key]) || I18N.en[key] || key;
+  if (params) for (const k in params) s = s.split('{'+k+'}').join(params[k]);
+  return s;
+}
+
+// setLang switches the UI language, persists it and reloads the page.
+function setLang(l){
+  localStorage.setItem('md_lang', l);
+  location.reload();
+}
+
+// langSwitchHTML renders the EN/RU switcher for the page header.
+function langSwitchHTML(){
+  return '<span class="lang-switch"><a href="#" data-lang="en">EN</a> / <a href="#" data-lang="ru">RU</a></span>';
+}
+
+// wireLangSwitch binds click handlers on every switcher in the document
+// and marks the active language.
+function wireLangSwitch(){
+  document.querySelectorAll('.lang-switch a').forEach(a=>{
+    if (a.dataset.lang === lang) a.classList.add('active');
+    a.onclick = e => { e.preventDefault(); setLang(a.dataset.lang); };
+  });
+}
