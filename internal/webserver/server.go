@@ -251,11 +251,16 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 	if maxAge <= 0 {
 		maxAge = 24 * time.Hour
 	}
+	autoDownload := true
+	if s.opts.Settings != nil {
+		autoDownload = s.opts.Settings.Values().AutoDownload
+	}
 	s.render(w, "index.html", map[string]any{
 		"Jobs":           s.store.List(),
 		"AuthOn":         s.opts.Password != "",
 		"CacheMaxAge":    maxAge.String(),
 		"CacheMaxAgeSec": int(maxAge.Seconds()),
+		"AutoDownload":   autoDownload,
 	})
 }
 
@@ -271,6 +276,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 type settingsForm struct {
 	AuthToken      string `json:"auth_token"`
 	RefreshToken   string `json:"refresh_token"`
+	AutoDownload   *bool  `json:"auto_download"`
 	Threads        uint   `json:"threads"`
 	ChapterThreads uint   `json:"chapter_threads"`
 	MaxJobs        uint   `json:"max_jobs"`
@@ -306,9 +312,14 @@ func (s *Server) handleSettingsAPI(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid cache_max_age: "+err.Error(), http.StatusBadRequest)
 			return
 		}
+		autoDownload := true
+		if form.AutoDownload != nil {
+			autoDownload = *form.AutoDownload
+		}
 		v := settings.Values{
 			AuthToken:      settings.NormalizeToken(form.AuthToken),
 			RefreshToken:   settings.NormalizeToken(form.RefreshToken),
+			AutoDownload:   autoDownload,
 			Threads:        form.Threads,
 			ChapterThreads: form.ChapterThreads,
 			MaxJobs:        form.MaxJobs,

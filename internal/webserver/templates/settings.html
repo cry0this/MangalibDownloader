@@ -13,6 +13,8 @@ input{width:100%;box-sizing:border-box;background:#2a2a2a;border:1px solid #3a3a
 button{margin-top:1rem;background:#2980b9;color:#fff;border:0;border-radius:6px;padding:.5rem 1.2rem;font-size:.9rem;cursor:pointer}
 button:hover{background:#3498db}
 .hint{font-size:.75rem;color:#777;margin-top:.15rem}
+label.check{display:flex;align-items:center;gap:.5rem;margin-top:1rem;font-size:.9rem;color:#eee}
+label.check input{width:auto;margin:0}
 .status{margin-top:.8rem;font-size:.9rem}
 .status.ok{color:#7fd8a0}
 .status.err{color:#ff9a8d}
@@ -50,6 +52,9 @@ code{background:#2a2a2a;padding:.1rem .3rem;border-radius:3px}
 
   <label for="retry_attempts" data-i18n="retryAttempts">retry attempts</label>
   <input type="number" id="retry_attempts" min="1" value="{{.Settings.RetryAttempts}}">
+
+  <label class="check"><input type="checkbox" id="auto_download"{{if .Settings.AutoDownload}} checked{{end}}> <span data-i18n="autoDownload">save finished chapters to the browser automatically</span></label>
+  <div class="hint" data-i18n="autoDownloadHint">when a download job finishes, its chapters are saved into the browser's downloads folder</div>
 
   <label for="cache_max_age" data-i18n="cacheMaxAge">cache max age (e.g. 24h, 90m)</label>
   <input type="text" id="cache_max_age" value="{{formatDur .Settings.CacheMaxAge}}">
@@ -94,7 +99,8 @@ document.getElementById('settingsForm').addEventListener('submit', async e => {
     max_jobs: parseInt(document.getElementById('max_jobs').value)||0,
     timeout: parseInt(document.getElementById('timeout').value)||0,
     retry_attempts: parseInt(document.getElementById('retry_attempts').value)||0,
-    cache_max_age: document.getElementById('cache_max_age').value.trim()
+    cache_max_age: document.getElementById('cache_max_age').value.trim(),
+    auto_download: document.getElementById('auto_download').checked
   };
   try {
     const r = await fetch('/api/settings', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});

@@ -51,6 +51,8 @@ type MangaStatus struct {
 type Cover struct {
 	Thumbnail string `json:"thumbnail"`
 	Default   string `json:"default"`
+	// Medium is an alternative full-size URL some responses use.
+	Medium string `json:"md"`
 }
 
 type Team struct {

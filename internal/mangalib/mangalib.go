@@ -232,13 +232,17 @@ func Preview(ctx context.Context, client *api.Client, url string) (*PreviewInfo,
 	}
 
 	preview := &PreviewInfo{
-		Name:     manga.Name,
-		RusName:  manga.RusName,
-		Status:   manga.Status.Label,
-		CoverURL: manga.Cover.Thumbnail,
+		Name:    manga.Name,
+		RusName: manga.RusName,
+		Status:  manga.Status.Label,
+		// prefer the full-size cover; the thumbnail is only a fallback
+		CoverURL: manga.Cover.Default,
 	}
 	if preview.CoverURL == "" {
-		preview.CoverURL = manga.Cover.Default
+		preview.CoverURL = manga.Cover.Medium
+	}
+	if preview.CoverURL == "" {
+		preview.CoverURL = manga.Cover.Thumbnail
 	}
 
 	// translation teams and how many chapters each one covers

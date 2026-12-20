@@ -82,10 +82,15 @@ const expandedTracks = new Set();
 // already done when the job started, so newly finished chapters can be
 // fetched into the browser when the job completes
 let autoDl = {};
+// autoDownloadEnabled mirrors the server setting (rendered into the page);
+// when false, finished chapters are not pushed into the browser downloads
+const autoDownloadEnabled = {{if .AutoDownload}}true{{else}}false{{end}};
 
 // trackAutoDownload starts tracking a running job and triggers the browser
 // downloads of chapters completed by this job once it finishes (once each).
+// Disabled entirely when the auto-download setting is off.
 function trackAutoDownload(g){
+  if (!autoDownloadEnabled) return;
   const chapters = g.chapters||[];
   if (g.status === 'running'){
     // capture the already-done set only once, on the first render of the
@@ -373,8 +378,12 @@ function renderManga(groups){
 
     const count = (g.chapters||[]).length;
     const expanded = expandedTracks.has(gid(g));
-    const hidden = count > 4 && !expanded ? ' hidden' : '';
-    const toggle = count > 4
+    // the full chapter list is collapsible whenever there is more than one
+    // chapter, so the compact range view never hides access to individual
+    // chapters (previously the toggle only appeared above 4 chapters)
+    const collapsible = count > 1;
+    const hidden = collapsible && !expanded ? ' hidden' : '';
+    const toggle = collapsible
       ? ' <a href="#" class="toggle" data-target="tg_'+gid(g)+'" data-count="'+count+'">'+esc(expanded?t('hide'):t('showAll'))+' ('+count+')</a>'
       : '';
 
@@ -389,7 +398,7 @@ function renderManga(groups){
       err+
       progress+
       chipsHtml+
-      (count > 4 ? '<div class="chips-wrap'+hidden+'" id="tg_'+gid(g)+'">'+allChipsHtml+'</div>' : '')+
+      (collapsible ? '<div class="chips-wrap'+hidden+'" id="tg_'+gid(g)+'">'+allChipsHtml+'</div>' : '')+
     '</div>';
   }).join('');
 
@@ -427,12 +436,19 @@ document.getElementById('addForm').addEventListener('submit',async e=>{
   location.href='/manga?url='+encodeURIComponent(document.getElementById('url').value);
 });
 
-// formatAge renders a duration in seconds as an unambiguous human label
+// formatAge renders a duration in seconds as an unambiguous human label,
+// localized to the current UI language.
 function formatAge(sec){
-  if (sec % 86400 === 0){ const d=sec/86400; return d+' '+(d===1?'день':'дн.'); }
-  if (sec % 3600 === 0){ const h=sec/3600; return h+' час'+(h===1?'':(h<5?'а':'ов')); }
-  if (sec % 60 === 0){ const m=sec/60; return m+' мин.'; }
-  return sec+' сек.';
+  if (lang === 'ru'){
+    if (sec % 86400 === 0){ const d=sec/86400; return d+' '+(d===1?'день':'дн.'); }
+    if (sec % 3600 === 0){ const h=sec/3600; return h+' час'+(h===1?'':(h<5?'а':'ов')); }
+    if (sec % 60 === 0){ const m=sec/60; return m+' мин.'; }
+    return sec+' сек.';
+  }
+  if (sec % 86400 === 0){ const d=sec/86400; return d+' '+(d===1?'day':'days'); }
+  if (sec % 3600 === 0){ const h=sec/3600; return h+' '+(h===1?'hour':'hours'); }
+  if (sec % 60 === 0){ const m=sec/60; return m+' '+(m===1?'min':'mins'); }
+  return sec+' sec';
 }
 
 const $cleanup = document.getElementById('cleanupBtn');

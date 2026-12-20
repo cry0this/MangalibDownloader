@@ -18,6 +18,7 @@ func TestFileStoreRoundTrip(t *testing.T) {
 
 	want := Values{
 		AuthToken:      "tok",
+		AutoDownload:   true,
 		Threads:        4,
 		ChapterThreads: 2,
 		MaxJobs:        2,
@@ -42,7 +43,7 @@ func TestManagerLoadsDefaultsAndPersists(t *testing.T) {
 	store := NewFileStore(dir + "/settings.json")
 	ctx := context.Background()
 
-	defaults := Values{Threads: 4, ChapterThreads: 2, MaxJobs: 2, Timeout: 5, RetryAttempts: 3, CacheMaxAge: time.Hour}
+	defaults := Values{Threads: 4, ChapterThreads: 2, MaxJobs: 2, Timeout: 5, RetryAttempts: 3, CacheMaxAge: time.Hour, AutoDownload: true}
 	m, err := NewManager(ctx, store, defaults)
 	if err != nil {
 		t.Fatal(err)

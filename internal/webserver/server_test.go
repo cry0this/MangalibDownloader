@@ -136,6 +136,10 @@ func TestTemplatesLocalize(t *testing.T) {
 			if !strings.Contains(out, "data-count=") {
 				t.Errorf("%s: toggle missing data-count attribute", name)
 			}
+			// the full list must be collapsible from more than one chapter
+			if !strings.Contains(out, "const collapsible = count > 1") {
+				t.Errorf("%s: chapter list not collapsible above one chapter", name)
+			}
 			if !strings.Contains(out, "+' ('+a.dataset.count+')'") {
 				t.Errorf("%s: toggle label does not keep the count when hiding", name)
 			}

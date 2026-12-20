@@ -22,7 +22,10 @@ type Values struct {
 	AuthToken string `json:"auth_token"`
 	// RefreshToken is the mangalib OAuth refresh token; when set, the
 	// server exchanges it for a fresh access token automatically.
-	RefreshToken   string        `json:"refresh_token,omitempty"`
+	RefreshToken string `json:"refresh_token,omitempty"`
+	// AutoDownload enables the browser-side trigger that saves finished
+	// chapters of a completed job into the browser's downloads folder.
+	AutoDownload bool `json:"auto_download"`
 	Threads        uint          `json:"threads"`
 	ChapterThreads uint          `json:"chapter_threads"`
 	MaxJobs        uint          `json:"max_jobs"`
