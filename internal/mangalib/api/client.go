@@ -62,7 +62,15 @@ func (c *Client) GetManga(ctx context.Context, slug string) (Manga, error) {
 		return Manga{}, err
 	}
 
-	return resp.Data, nil
+	// the API signals "manga does not exist" with a toast instead of data
+	if resp.Data.Toast != nil {
+		if resp.Data.Toast.Message != "" {
+			return Manga{}, fmt.Errorf("%w: %s", ErrMangaNotFound, resp.Data.Toast.Message)
+		}
+		return Manga{}, ErrMangaNotFound
+	}
+
+	return resp.Data.Manga, nil
 }
 
 func (c *Client) GetChapters(ctx context.Context, slugURL string) ([]Chapter, error) {

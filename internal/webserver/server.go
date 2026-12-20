@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -356,28 +357,32 @@ func (s *Server) handleMangaPreview(w http.ResponseWriter, r *http.Request) {
 
 	preview, err := mangalib.Preview(ctx, client, rawURL)
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
+		// a missing manga or slug is a client error, not a gateway
+		// failure; anything else (timeouts, API hiccups) stays 502
+		code := http.StatusBadGateway
+		msg := err.Error()
+		if errors.Is(err, api.ErrMangaNotFound) || isSlugNotFound(err) {
+			code = http.StatusNotFound
+		}
+		http.Error(w, msg, code)
 		return
 	}
 
 	// mark chapters whose CBZ already exists on disk. The status is
-	// per-translation: jobs with an explicit branch download into a
-	// "<manga>/<team>" subdirectory, so the branch name is included in
-	// the lookup path when provided.
+	// per-translation: downloads of a translation live in a
+	// "<manga>/<team>" subdirectory, and the team is taken from the
+	// download history (the branch may be unset, meaning the default
+	// translation), falling back to the requested branch name.
 	if s.opts.PreviewOpts.DownloadsDir != "" {
 		downloaded := s.downloadedChapterNames(preview)
+		teamName := s.historyTeamName(downloaded.mangaDir, branchID, preview.Branches)
 		teamDir := ""
-		if branchID != 0 {
-			for _, b := range preview.Branches {
-				if b.BranchID == branchID {
-					teamDir = sanitizeDirName(b.TeamName)
-					break
-				}
-			}
+		if teamName != "" {
+			teamDir = sanitizeDirName(teamName)
 		}
 		// download history from finished jobs of the same manga: chapters
 		// cleared by cache cleanup are marked too
-		cleared := s.clearedChapterNames(downloaded.mangaDir)
+		cleared := s.clearedChapterNames(downloaded.mangaDir, teamName)
 
 		for i := range preview.Chapters {
 			c := &preview.Chapters[i]
@@ -396,6 +401,14 @@ func (s *Server) handleMangaPreview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, preview)
+}
+
+// isSlugNotFound reports whether an error means the manga slug does not
+// exist on mangalib: the API answers an unknown slug with an HTML page and
+// a 404 status instead of JSON, which surfaces as a parse error.
+func isSlugNotFound(err error) bool {
+	var jsonErr *json.SyntaxError
+	return errors.As(err, &jsonErr) || strings.Contains(err.Error(), "status code: 404")
 }
 
 // sanitizeDirName makes a team name safe for use as a directory name.
@@ -418,8 +431,9 @@ type downloadedInfo struct {
 
 // clearedChapterNames returns the set of chapter file names that appear in
 // the job history of the manga directory with status "cleared" (file was
-// removed by cache cleanup).
-func (s *Server) clearedChapterNames(mangaDir string) map[string]bool {
+// removed by cache cleanup). When team is not empty, only records of that
+// translation are considered.
+func (s *Server) clearedChapterNames(mangaDir, team string) map[string]bool {
 	out := map[string]bool{}
 	if mangaDir == "" {
 		return out
@@ -429,12 +443,59 @@ func (s *Server) clearedChapterNames(mangaDir string) map[string]bool {
 			continue
 		}
 		for _, c := range g.Chapters {
-			if c.Status == "cleared" {
-				out[c.Name] = true
+			if c.Status != "cleared" {
+				continue
 			}
+			if team != "" && c.Team != team {
+				continue
+			}
+			out[c.Name] = true
 		}
 	}
 	return out
+}
+
+// historyTeamName resolves the translation team used for the manga
+// directory: the team recorded in the download history of the most recent
+// job of this manga, falling back to the requested branch when there is no
+// history yet. This keeps the preview status correct for the default
+// translation (jobs created without an explicit branch) and for teams
+// downloaded via an explicit branch.
+func (s *Server) historyTeamName(mangaDir string, branchID int64, branches []mangalib.PreviewBranch) string {
+	if mangaDir == "" {
+		return ""
+	}
+	// the team of the requested branch, when one is given
+	branchTeam := ""
+	if branchID != 0 {
+		for _, b := range branches {
+			if b.BranchID == branchID {
+				branchTeam = b.TeamName
+				break
+			}
+		}
+	}
+
+	for _, g := range s.groupJobs() {
+		if sanitizeDirName(g.MangaName) != mangaDir {
+			continue
+		}
+		for _, c := range g.Chapters {
+			if c.Team == "" {
+				continue
+			}
+			// with a branch filter only that branch's team matches;
+			// without one the first recorded team wins
+			if branchTeam != "" && c.Team != branchTeam {
+				continue
+			}
+			return c.Team
+		}
+	}
+	if branchTeam != "" {
+		return branchTeam
+	}
+	return ""
 }
 
 // downloadedChapterNames resolves the manga directory inside DownloadsDir
@@ -685,11 +746,17 @@ type MangaGroup struct {
 	CreatedAt   time.Time       `json:"created_at"`
 	UpdatedAt   time.Time       `json:"updated_at"`
 	Chapters    []ChapterRecord `json:"chapters"`
+	// Teams lists the distinct translation teams present in the history,
+	// so the UI can group chapter chips by team.
+	Teams []string `json:"teams,omitempty"`
 }
 
 // ChapterRecord is one downloaded chapter in the manga history.
 type ChapterRecord struct {
 	Name string `json:"name"`
+	// Team is the translation team the chapter belongs to; downloads of
+	// the same chapter number from different teams are separate records.
+	Team string `json:"team,omitempty"`
 	// Status: done, failed, pending, running, cleared (file deleted by
 	// cache cleanup, can be downloaded again).
 	Status    string `json:"status"`
@@ -749,12 +816,18 @@ func GroupJobs(list []*jobs.Job) []MangaGroup {
 		}
 
 		for _, c := range j.Chapters {
+			if c.Team != "" && !slices.Contains(e.group.Teams, c.Team) {
+				e.group.Teams = append(e.group.Teams, c.Team)
+			}
 			// chapters may be stored under several names ("Ch 15" and
-			// "Vol 1 - Ch 15" across jobs); merge by chapter number
-			key := chapterMergeKey(c.Name)
+			// "Vol 1 - Ch 15" across jobs); merge by chapter number and
+			// translation team, so the same chapter of a different team
+			// is a separate record
+			key := chapterMergeKey(c.Name, c.Team)
 
 			rec := ChapterRecord{
 				Name:      c.Name,
+				Team:      c.Team,
 				Status:    c.Status,
 				Pages:     c.Pages,
 				PageDone:  c.PageDone,
@@ -798,9 +871,21 @@ func GroupJobs(list []*jobs.Job) []MangaGroup {
 		for _, c := range e.chapters {
 			chapters = append(chapters, c)
 		}
-		// sort by chapter number; names without a number go last, alphabetically
+		// sort by chapter number, then team, then name: the order must be
+		// deterministic, otherwise the UI re-renders the list in a
+		// different order on every update and interactive state (like the
+		// expanded chapter list) appears to collapse on its own
 		sort.Slice(chapters, func(i, j int) bool {
-			return lessChapter(chapters[i].Name, chapters[j].Name)
+			if c := lessChapter(chapters[i].Name, chapters[j].Name); c {
+				return true
+			}
+			if lessChapter(chapters[j].Name, chapters[i].Name) {
+				return false
+			}
+			if chapters[i].Team != chapters[j].Team {
+				return chapters[i].Team < chapters[j].Team
+			}
+			return chapters[i].Name < chapters[j].Name
 		})
 		e.group.Chapters = chapters
 
@@ -822,15 +907,18 @@ func GroupJobs(list []*jobs.Job) []MangaGroup {
 	return out
 }
 
-// chapterMergeKey maps a chapter name to the key used for deduplication in
-// a manga group: chapter names may differ in format between jobs
-// ("Ch 15", "Vol 1 - Ch 15"), but the chapter number is the same. Names
-// without a chapter number fall back to the normalized name itself.
-func chapterMergeKey(name string) string {
+// chapterMergeKey maps a chapter name and translation team to the key used
+// for deduplication in a manga group: chapter names may differ in format
+// between jobs ("Ch 15", "Vol 1 - Ch 15"), but the chapter number is the
+// same. The team is part of the key so the same chapter downloaded from a
+// different translation stays a separate record. Names without a chapter
+// number fall back to the normalized name itself.
+func chapterMergeKey(name, team string) string {
+	team = strings.ToLower(strings.TrimSpace(team))
 	if m := chapterNumberRE.FindStringSubmatch(name); m != nil {
-		return "ch:" + m[1]
+		return "ch:" + m[1] + "|" + team
 	}
-	return "name:" + strings.ToLower(strings.TrimSpace(name))
+	return "name:" + strings.ToLower(strings.TrimSpace(name)) + "|" + team
 }
 
 // chapterNumberRE matches the chapter number in names like

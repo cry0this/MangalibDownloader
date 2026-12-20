@@ -42,6 +42,30 @@ func NewClient(opts ClientOpts) *Client {
 
 // Do performs a request with retries. The response body is fully read into
 // memory before returning, so the response is safe to use after return.
+// permanentStatusError marks HTTP status codes that will not change on
+// retry (a missing resource), so retry.Do stops immediately instead of
+// burning all attempts on a response that can never succeed.
+type permanentStatusError struct {
+	code int
+}
+
+func (e *permanentStatusError) Error() string {
+	return fmt.Sprintf("status code: %d", e.code)
+}
+
+// retryableStatus reports whether a non-200 status is worth retrying.
+func retryableStatus(code int) bool {
+	switch code {
+	case http.StatusTooManyRequests,
+		http.StatusInternalServerError,
+		http.StatusBadGateway,
+		http.StatusServiceUnavailable,
+		http.StatusGatewayTimeout:
+		return true
+	}
+	return false
+}
+
 func (c *Client) Do(ctx context.Context, timeout time.Duration, req *http.Request) (*http.Response, []byte, error) {
 	c.logger.WithFields(logrus.Fields{
 		"method": req.Method,
@@ -67,6 +91,9 @@ func (c *Client) Do(ctx context.Context, timeout time.Duration, req *http.Reques
 			defer res.Body.Close()
 
 			if res.StatusCode != http.StatusOK {
+				if !retryableStatus(res.StatusCode) {
+					return &permanentStatusError{code: res.StatusCode}
+				}
 				return fmt.Errorf("status code: %d", res.StatusCode)
 			}
 
@@ -82,6 +109,12 @@ func (c *Client) Do(ctx context.Context, timeout time.Duration, req *http.Reques
 		retry.Attempts(c.retryAttempts),
 		retry.Delay(c.retryDelay),
 		retry.LastErrorOnly(true),
+		// permanent errors (a 404 will not become a 200 on retry) stop
+		// the loop immediately
+		retry.RetryIf(func(err error) bool {
+			var pe *permanentStatusError
+			return !errors.As(err, &pe)
+		}),
 		retry.OnRetry(func(n uint, err error) {
 			log := c.logger.WithFields(logrus.Fields{
 				"attempt": n + 1,
@@ -163,6 +196,9 @@ func (c *Client) Stream(ctx context.Context, timeout time.Duration, req *http.Re
 			defer resp.Body.Close()
 
 			if resp.StatusCode != http.StatusOK {
+				if !retryableStatus(resp.StatusCode) {
+					return &permanentStatusError{code: resp.StatusCode}
+				}
 				return fmt.Errorf("status code: %d", resp.StatusCode)
 			}
 
@@ -196,6 +232,10 @@ func (c *Client) Stream(ctx context.Context, timeout time.Duration, req *http.Re
 		retry.Attempts(c.retryAttempts),
 		retry.Delay(c.retryDelay),
 		retry.LastErrorOnly(true),
+		retry.RetryIf(func(err error) bool {
+			var pe *permanentStatusError
+			return !errors.As(err, &pe)
+		}),
 		retry.OnRetry(func(n uint, err error) {
 			log := c.logger.WithFields(logrus.Fields{
 				"attempt": n + 1,

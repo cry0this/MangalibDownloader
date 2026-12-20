@@ -2,6 +2,9 @@ package webserver
 
 import (
 	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -136,9 +139,32 @@ func TestTemplatesLocalize(t *testing.T) {
 			if !strings.Contains(out, "+' ('+a.dataset.count+')'") {
 				t.Errorf("%s: toggle label does not keep the count when hiding", name)
 			}
+			// the expanded list container must be hidden by the toggle:
+			// the CSS has to cover the container class used in the markup
+			if !strings.Contains(out, ".chips-wrap.hidden{display:none}") &&
+				!strings.Contains(out, ".chips.hidden,.chips-wrap.hidden{display:none}") {
+				t.Errorf("%s: toggle container is not covered by hidden CSS", name)
+			}
 		}
 		if !strings.Contains(out, "langSlot") {
 			t.Errorf("%s: language switcher slot missing", name)
 		}
+	}
+}
+
+// TestIsSlugNotFound verifies the slug-not-found detection used to map
+// preview failures to 404 instead of 502.
+func TestIsSlugNotFound(t *testing.T) {
+	if !isSlugNotFound(fmt.Errorf("failed to fetch data: %w", fmt.Errorf("status code: 404"))) {
+		t.Error("status 404 must be detected")
+	}
+	if !isSlugNotFound(&json.SyntaxError{}) {
+		t.Error("JSON syntax error must be detected")
+	}
+	if isSlugNotFound(errors.New("context deadline exceeded")) {
+		t.Error("timeout must not be detected as not found")
+	}
+	if isSlugNotFound(fmt.Errorf("status code: 502")) {
+		t.Error("502 must not be detected as not found")
 	}
 }

@@ -29,6 +29,11 @@ type JobChapter struct {
 	// PagesKnown marks Pages as a real page count fetched from the API;
 	// the zero value means the count is not known yet (Pages is 0 then).
 	PagesKnown bool `json:"pages_known"`
+	// Team is the translation team whose chapters were downloaded; empty
+	// for jobs without an explicit branch (the default translation).
+	// Downloads of the same chapter from different teams are separate
+	// records and live in separate "<manga>/<team>" directories.
+	Team string `json:"team,omitempty"`
 	// File is the CBZ path relative to the downloads directory, set when
 	// the chapter is downloaded successfully. Empty for skipped chapters.
 	File string `json:"file,omitempty"`

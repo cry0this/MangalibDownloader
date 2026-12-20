@@ -1,14 +1,34 @@
 package api
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 )
 
 type MangaResponse struct {
-	Data Manga `json:"data"`
-	Meta any   `json:"meta,omitempty"`
+	Data MangaData `json:"data"`
+	Meta any       `json:"meta,omitempty"`
 }
+
+// MangaData is the data object of a manga response: either the manga
+// itself or, when the request failed (for example the manga does not
+// exist), a toast notification instead of manga fields.
+type MangaData struct {
+	Manga
+	// Toast is set by the API when a request fails.
+	Toast *Toast `json:"toast,omitempty"`
+}
+
+// Toast is the API's error notification object.
+type Toast struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
+}
+
+// ErrMangaNotFound is returned when the API responds with a "Not Found"
+// toast instead of manga data.
+var ErrMangaNotFound = errors.New("manga not found")
 
 type Manga struct {
 	ID      int64       `json:"id"`

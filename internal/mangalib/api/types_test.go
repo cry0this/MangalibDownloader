@@ -1,6 +1,9 @@
 package api
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestChapterFileName(t *testing.T) {
 	tests := []struct {
@@ -25,5 +28,21 @@ func TestChapterFileName(t *testing.T) {
 		if got := ChapterFileName(tt.chapter); got != tt.want {
 			t.Errorf("ChapterFileName(%+v) = %q, want %q", tt.chapter, got, tt.want)
 		}
+	}
+}
+
+// TestMangaResponseNotFoundToast verifies that the API's "Not Found" toast
+// is recognized as an error response instead of silent zero-value data.
+func TestMangaResponseNotFoundToast(t *testing.T) {
+	var resp MangaResponse
+	body := `{"data":{"toast":{"type":"silent","message":"Not Found"}}}`
+	if err := json.Unmarshal([]byte(body), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Data.Toast == nil {
+		t.Fatal("toast not parsed")
+	}
+	if resp.Data.Toast.Message != "Not Found" {
+		t.Errorf("toast message = %q", resp.Data.Toast.Message)
 	}
 }

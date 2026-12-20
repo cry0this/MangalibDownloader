@@ -24,6 +24,8 @@ button.danger{background:#c0392b}
 .status.failed{background:#c0392b}
 .status.cleared{background:#555}
 .chips{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.7rem}
+.chips-wrap{margin-top:.2rem}
+.team-label{margin-top:.8rem;font-size:.8rem;color:#8ec9ff;font-weight:600}
 .chip{background:#2a2a2a;border:1px solid #3a3a3a;border-radius:12px;padding:.15rem .6rem;font-size:.8rem;color:#ccc}
 .chip.done{border-color:#27ae60;color:#7fd8a0}
 .chip.cleared{border-color:#666;color:#888;border-style:dashed}
@@ -31,7 +33,7 @@ button.danger{background:#c0392b}
 .chip.running{border-color:#2980b9;color:#8ec9ff}
 .chip .dl{color:#7fd8a0;text-decoration:none;margin-left:.3rem;font-weight:700}
 .chip .dl:hover{color:#aef0c4}
-.chips.hidden{display:none}
+.chips.hidden,.chips-wrap.hidden{display:none}
 .toggle{font-size:.8rem}
 .err{color:#ff6b6b;font-size:.8rem;margin-top:.4rem}
 .progress-chName{font-size:.8rem;color:#8ec9ff;margin-top:.4rem}
@@ -71,6 +73,11 @@ function esc(s){const d=document.createElement('div');d.textContent=s;return d.i
 // buttons stay clickable
 let lastJson = '';
 
+// expandedTracks remembers which manga have their full chapter list
+// expanded, so re-renders (SSE updates every 2s) keep the state instead
+// of collapsing the list on every update
+const expandedTracks = new Set();
+
 // auto-download: manga being downloaded and the chapter names that were
 // already done when the job started, so newly finished chapters can be
 // fetched into the browser when the job completes
@@ -107,6 +114,31 @@ function dlUrls(urls){
     const a=document.createElement('a');a.href=u;a.download='';
     document.body.appendChild(a);a.click();a.remove();
   }, i*400));
+}
+
+// chaptersByTeamHtml groups chapters by their translation team and renders
+// one labelled chip row per team. Chapters without a team (history written
+// before the team field existed) are rendered without a label. render is
+// the chip renderer for a chapter list (compactChapters or a plain list).
+function chaptersByTeamHtml(chapters, render){
+  if (!chapters.length) return '';
+  const byTeam = new Map();
+  const unteammed = [];
+  for (const c of chapters){
+    const team = c.team || '';
+    if (!team){ unteammed.push(c); continue; }
+    if (!byTeam.has(team)) byTeam.set(team, []);
+    byTeam.get(team).push(c);
+  }
+  let html = '';
+  for (const [team, list] of byTeam){
+    html += '<div class="team-label">'+esc(team)+'</div><div class="chips">'+render(list).join('')+'</div>';
+  }
+  if (unteammed.length){
+    const prefix = byTeam.size ? '<div class="team-label">'+esc(t('noTeam'))+'</div>' : '';
+    html += prefix+'<div class="chips">'+render(unteammed).join('')+'</div>';
+  }
+  return html;
 }
 
 function chipClass(c){
@@ -263,10 +295,13 @@ function renderManga(groups){
       status = '<span class="status done">'+esc(t('downloaded'))+'</span>';
     }
 
-    const chips = compactChapters(g.chapters||[]).join('');
-    const allChips = (g.chapters||[]).map(c=>
+    // chapter chips are grouped by translation team: chapters of the same
+    // number from different teams are separate records and get separate
+    // labelled sections
+    const chipsHtml = chaptersByTeamHtml(g.chapters||[], compactChapters);
+    const allChipsHtml = chaptersByTeamHtml(g.chapters||[], cs=>cs.map(c=>
       '<span class="'+chipClass(c)+'" title="'+esc(chipTitle(c))+'">'+esc(c.name)+downloadBtn(c)+'</span>'
-    ).join('');
+    ));
 
     const err = (g.errors||[]).map(e=>'<div class="err">'+esc(e)+'</div>').join('');
 
@@ -337,9 +372,10 @@ function renderManga(groups){
     }
 
     const count = (g.chapters||[]).length;
-    const hidden = count > 4 ? ' hidden' : '';
+    const expanded = expandedTracks.has(gid(g));
+    const hidden = count > 4 && !expanded ? ' hidden' : '';
     const toggle = count > 4
-      ? ' <a href="#" class="toggle" data-target="tg_'+gid(g)+'" data-count="'+count+'">'+esc(t('showAll'))+' ('+count+')</a>'
+      ? ' <a href="#" class="toggle" data-target="tg_'+gid(g)+'" data-count="'+count+'">'+esc(expanded?t('hide'):t('showAll'))+' ('+count+')</a>'
       : '';
 
     const actions =
@@ -352,8 +388,8 @@ function renderManga(groups){
       '</div><div>'+status+' '+actions+toggle+'</div></div>'+
       err+
       progress+
-      '<div class="chips">'+chips+'</div>'+
-      (count > 4 ? '<div class="chips'+hidden+'" id="tg_'+gid(g)+'">'+allChips+'</div>' : '')+
+      chipsHtml+
+      (count > 4 ? '<div class="chips-wrap'+hidden+'" id="tg_'+gid(g)+'">'+allChipsHtml+'</div>' : '')+
     '</div>';
   }).join('');
 
@@ -364,6 +400,9 @@ function renderManga(groups){
       e.preventDefault();
       const el = document.getElementById(a.dataset.target);
       const nowHidden = el.classList.toggle('hidden');
+      const gkey = a.dataset.target.replace(/^tg_/, '');
+      if (nowHidden) expandedTracks.delete(gkey);
+      else expandedTracks.add(gkey);
       a.textContent = (nowHidden ? t('showAll') : t('hide'))+' ('+a.dataset.count+')';
     };
   });

@@ -48,7 +48,16 @@ async function load(){
   if (!url){ $content.innerHTML='<p class="empty">'+esc(t('noUrlProvided'))+'</p>'; return; }
   try {
     const r = await fetch('/api/manga/preview?url='+encodeURIComponent(url));
-    if (!r.ok) throw new Error(await r.text());
+    if (!r.ok){
+      const msg = (await r.text()).trim() || r.status;
+      if (r.status === 404){
+        // manga does not exist on mangalib: keep the message on screen
+        $content.innerHTML='<p class="err">'+esc(t('mangaNotFound', {msg: msg}))+'</p>';
+      } else {
+        throw new Error(msg);
+      }
+      return;
+    }
     render(await r.json());
   } catch(e){
     $content.innerHTML='<p class="err">'+esc(t('failedToLoadManga', {msg: e.message}))+'</p>';

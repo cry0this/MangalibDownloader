@@ -189,3 +189,59 @@ func (r *truncateRecorder) Truncate(n int64) error {
 	}
 	return nil
 }
+
+// TestDoDoesNotRetryPermanentStatus verifies that a 404 response is not
+// retried: the request must fail fast instead of burning all attempts on a
+// resource that will never appear.
+func TestDoDoesNotRetryPermanentStatus(t *testing.T) {
+	var attempts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+
+	l := logrus.New()
+	l.SetOutput(io.Discard)
+	c := NewClient(ClientOpts{RetryAttempts: 5, RetryDelay: time.Millisecond, Logger: l})
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	_, _, err := c.Do(context.Background(), time.Second, req)
+	if err == nil {
+		t.Fatal("want error on 404, got nil")
+	}
+	if attempts != 1 {
+		t.Errorf("attempts = %d, want 1 (404 must not be retried)", attempts)
+	}
+}
+
+// TestDoRetriesTransientStatus verifies that transient statuses (502, 429)
+// are still retried.
+func TestDoRetriesTransientStatus(t *testing.T) {
+	var attempts int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		attempts++
+		if attempts < 3 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.Write([]byte("ok"))
+	}))
+	defer srv.Close()
+
+	l := logrus.New()
+	l.SetOutput(io.Discard)
+	c := NewClient(ClientOpts{RetryAttempts: 5, RetryDelay: time.Millisecond, Logger: l})
+
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	_, body, err := c.Do(context.Background(), time.Second, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(body) != "ok" {
+		t.Errorf("body = %q, want ok", body)
+	}
+	if attempts != 3 {
+		t.Errorf("attempts = %d, want 3", attempts)
+	}
+}

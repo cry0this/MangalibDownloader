@@ -136,6 +136,16 @@ func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 		return fmt.Errorf("no chapters found")
 	}
 
+	// the translation team whose chapters this job downloads; recorded on
+	// every chapter so the history keeps the same chapter numbers of
+	// different translations apart
+	teamName := ""
+	if job.BranchID != 0 {
+		teamName = branchTeamNames(branches)[job.BranchID]
+	} else if names, ok := branchTeamNames(branches)[branchID]; ok {
+		teamName = names
+	}
+
 	job.MangaName = mangaName
 	job.Chapters = make([]JobChapter, 0, len(chapters))
 	for i, c := range chapters {
@@ -149,6 +159,7 @@ func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 			Name:   api.ChapterFileName(c),
 			Status: "pending",
 			Job:    job.ID,
+			Team:   teamName,
 		})
 	}
 	emit()
@@ -162,12 +173,10 @@ func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 	})
 
 	mangaDir := filepath.Join(opts.DownloadsDir, mangaName)
-	// keep translations of the same manga separate: when a specific
-	// branch is requested, chapters go into a "<manga>/<team>" subdir
-	if job.BranchID != 0 {
-		if team, ok := branchTeamNames(branches)[job.BranchID]; ok {
-			mangaDir = filepath.Join(mangaDir, sanitizeDirName(team))
-		}
+	// keep translations of the same manga separate: chapters of a
+	// translation go into a "<manga>/<team>" subdir
+	if teamName != "" {
+		mangaDir = filepath.Join(mangaDir, sanitizeDirName(teamName))
 	}
 	if err := os.MkdirAll(mangaDir, 0700); err != nil {
 		return fmt.Errorf("failed to create manga directory: %w", err)
