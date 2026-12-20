@@ -49,10 +49,27 @@ marked failed). With `MD_VALKEY_ADDR` set, both are stored in valkey (the
 docker compose file runs a valkey container on an internal network only);
 otherwise they are kept in `data/jobs.json` and `data/settings.json`.
 
-Runtime settings (auth token, threads, chapter threads, max jobs, timeout,
-retry attempts, cache max age) are editable on the `/settings` page and apply immediately;
+Runtime settings (auth token, refresh token, threads, chapter threads, max
+jobs, timeout, retry attempts, cache max age) are editable on the `/settings` page and apply immediately;
 the environment variables serve only as initial defaults on the first start.
 `MD_PASSWORD`, `MD_DEBUG`, `MD_ADDR` and `MD_DATA_DIR` are environment-only.
+
+### mangalib OAuth login
+
+Restricted (18+) manga are only returned by the mangalib API for authorized
+requests. The web UI can obtain a token automatically:
+
+1. open `/settings` and click "log in via mangalib" (or go to `/auth/login`);
+2. log in on auth.lib.social — you are redirected back to `/auth/callback`;
+3. the service stores the token pair; the access token is refreshed from the
+   refresh token automatically, so restricted manga keep working long-term.
+
+A token can also be pasted into the settings manually: copy the full value
+from the browser (DevTools → Application → Local Storage → `auth`, or the
+`Authorization` request header) including the `Bearer ` prefix — the prefix is
+stripped automatically. Paste the access token into "mangalib auth token" and,
+if available, the refresh token into "mangalib refresh token" so the access
+token is refreshed automatically.
 
 ## Docker
 

@@ -50,3 +50,22 @@ func TestGetSlug(t *testing.T) {
 		t.Error("getSlug with wrong host: want error, got nil")
 	}
 }
+
+func TestGetSlugQueryAndTrailingSlash(t *testing.T) {
+	tests := []struct{ url, want string }{
+		{"https://mangalib.me/ru/manga/57751--hwasangwihwan-?ui=8801306", "57751--hwasangwihwan-"},
+		{"https://mangalib.me/ru/manga/156325--hotaru-no-yomeiri?section=chapters&ui=8801306", "156325--hotaru-no-yomeiri"},
+		{"https://mangalib.me/ru/manga/some-slug/", "some-slug"},
+		{"http://www.mangalib.me/ru/manga/slug-x?foo=bar", "slug-x"},
+	}
+	for _, tt := range tests {
+		got, err := getSlug(tt.url)
+		if err != nil {
+			t.Errorf("getSlug(%q): %v", tt.url, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("getSlug(%q) = %q, want %q", tt.url, got, tt.want)
+		}
+	}
+}

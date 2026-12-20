@@ -27,6 +27,9 @@ type ExecutorOptions struct {
 	Timeout       uint
 	ThreadsLimit  uint
 	AuthToken     string
+	// TokenFn, when set, resolves the mangalib access token for the run
+	// (refreshing it when needed); it takes precedence over AuthToken.
+	TokenFn func(ctx context.Context) (string, error)
 	// ChapterThreads limits how many chapters of one job download in
 	// parallel; pages within a chapter are downloaded concurrently by
 	// ThreadsLimit on top of that. 0 or 1 keeps chapters sequential.
@@ -67,12 +70,22 @@ func (e *Executor) options() ExecutorOptions {
 // emit is called after progress changes so the web layer can refresh.
 func (e *Executor) Run(ctx context.Context, job *Job, emit func()) error {
 	opts := e.options()
+
+	authToken := opts.AuthToken
+	if opts.TokenFn != nil {
+		if tok, err := opts.TokenFn(ctx); err == nil && tok != "" {
+			authToken = tok
+		} else if err != nil {
+			opts.Logger.WithError(err).Warn("mangalib token refresh failed, using stored token")
+		}
+	}
+
 	apiClient := api.NewClient(api.ClientOpts{
 		Logger:        opts.Logger,
 		RetryAttempts: opts.RetryAttempts,
 		RetryDelay:    opts.RetryDelay,
 		Timeout:       opts.Timeout,
-		AuthToken:     opts.AuthToken,
+		AuthToken:     authToken,
 	})
 
 	manga := mangalib.NewManga(mangalib.MangaOpts{

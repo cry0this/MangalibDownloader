@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -18,7 +19,10 @@ import (
 // MD_ADDR and MD_DATA_DIR are intentionally absent: they come from the
 // environment only and are not editable or persisted.
 type Values struct {
-	AuthToken      string        `json:"auth_token"`
+	AuthToken string `json:"auth_token"`
+	// RefreshToken is the mangalib OAuth refresh token; when set, the
+	// server exchanges it for a fresh access token automatically.
+	RefreshToken   string        `json:"refresh_token,omitempty"`
 	Threads        uint          `json:"threads"`
 	ChapterThreads uint          `json:"chapter_threads"`
 	MaxJobs        uint          `json:"max_jobs"`
@@ -170,6 +174,24 @@ func (s *FileStore) Set(ctx context.Context, v Values) error {
 		return err
 	}
 	return os.Rename(tmp, s.path)
+}
+
+// NormalizeToken strips a leading "Bearer " (case-insensitive) prefix and
+// surrounding whitespace from a pasted token value, so the full value can be
+// copied from the browser (DevTools, request headers) as-is.
+func NormalizeToken(s string) string {
+	// strip the "Bearer " scheme prefix (case-insensitive) and any
+	// surrounding whitespace, so a full value copied from the browser
+	// (DevTools, request headers) can be pasted as-is
+	s = strings.TrimSpace(s)
+	if lower := strings.ToLower(s); strings.HasPrefix(lower, "bearer ") {
+		s = strings.TrimSpace(s[len("bearer "):])
+	}
+	// a value that is only the scheme word ("Bearer") is not a token
+	if strings.EqualFold(s, "bearer") {
+		return ""
+	}
+	return s
 }
 
 // ParseUint is a helper for form parsing.

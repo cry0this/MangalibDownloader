@@ -33,7 +33,11 @@ import (
 
 // Options configures the web server.
 type Options struct {
-	Addr         string
+	Addr string
+	// BaseURL is the externally reachable base URL of this service
+	// (e.g. "http://localhost:8080"); used to build the OAuth callback
+	// URL. When empty, the request host is used as a fallback.
+	BaseURL      string
 	DownloadsDir string
 	Password     string // empty = no auth
 	Logger       logrus.FieldLogger
@@ -49,6 +53,10 @@ type Options struct {
 	// Settings provides the runtime-editable settings shown on the
 	// settings page; when set, live values override static options.
 	Settings *settings.Manager
+	// Tokens manages the mangalib OAuth access token: it refreshes the
+	// access token from the refresh token and completes the OAuth login
+	// flow. When nil, the static AuthToken is used as-is.
+	Tokens *mangalib.TokenManager
 }
 
 // PreviewOptions configures API clients used by the preview endpoint.
@@ -110,6 +118,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("/api/jobs/delete", s.auth(s.handleDeleteJob))
 	mux.HandleFunc("/api/cache/cleanup", s.auth(s.handleCacheCleanup))
 	mux.HandleFunc("/api/settings", s.auth(s.handleSettingsAPI))
+	mux.HandleFunc("/auth/login", s.auth(s.handleOAuthLogin))
+	mux.HandleFunc("/auth/callback", s.handleOAuthCallback)
 	mux.HandleFunc("/api/events", s.auth(s.handleEvents))
 	mux.HandleFunc("/files/", s.auth(s.handleFiles))
 	mux.HandleFunc("/settings", s.auth(s.handleSettings))
@@ -260,6 +270,7 @@ func (s *Server) handleSettings(w http.ResponseWriter, r *http.Request) {
 // settingsForm is the POST body of the settings API.
 type settingsForm struct {
 	AuthToken      string `json:"auth_token"`
+	RefreshToken   string `json:"refresh_token"`
 	Threads        uint   `json:"threads"`
 	ChapterThreads uint   `json:"chapter_threads"`
 	MaxJobs        uint   `json:"max_jobs"`
@@ -296,7 +307,8 @@ func (s *Server) handleSettingsAPI(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		v := settings.Values{
-			AuthToken:      strings.TrimSpace(form.AuthToken),
+			AuthToken:      settings.NormalizeToken(form.AuthToken),
+			RefreshToken:   settings.NormalizeToken(form.RefreshToken),
 			Threads:        form.Threads,
 			ChapterThreads: form.ChapterThreads,
 			MaxJobs:        form.MaxJobs,
@@ -346,6 +358,14 @@ func (s *Server) handleMangaPreview(w http.ResponseWriter, r *http.Request) {
 	if s.opts.Settings != nil {
 		v := s.opts.Settings.Values()
 		retryAttempts, timeout, authToken = v.RetryAttempts, v.Timeout, v.AuthToken
+	}
+	// a managed token takes precedence: it is refreshed automatically
+	if s.opts.Tokens != nil {
+		if tok, err := s.opts.Tokens.Token(r.Context()); err == nil && tok != "" {
+			authToken = tok
+		} else if err != nil {
+			s.opts.Logger.WithError(err).Warn("mangalib token refresh failed, using stored token")
+		}
 	}
 	client := api.NewClient(api.ClientOpts{
 		Logger:        s.opts.Logger,
@@ -1046,6 +1066,81 @@ func findChapterFile(downloadsDir, mangaName, chapterName string) string {
 		}
 	}
 	return ""
+}
+
+// handleOAuthLogin starts the mangalib OAuth login: generates a PKCE pair,
+// stores the verifier and redirects the browser to the authorize page.
+func (s *Server) handleOAuthLogin(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Tokens == nil {
+		http.Error(w, "oauth is not configured", http.StatusNotImplemented)
+		return
+	}
+
+	stateBytes := make([]byte, 16)
+	if _, err := rand.Read(stateBytes); err != nil {
+		http.Error(w, "generating state: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	state := hex.EncodeToString(stateBytes)
+
+	// the authorization code lands on mangalib first (their OAuth client
+	// has a fixed redirect_uri); encode our callback URL into the state so
+	// the code can be handed back to this service
+	base := s.opts.BaseURL
+	if base == "" {
+		base = "http://" + r.Host
+	}
+	callbackURL := strings.TrimRight(base, "/") + "/auth/callback"
+
+	url, err := s.opts.Tokens.AuthorizeURL(state, callbackURL)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	http.Redirect(w, r, url, http.StatusSeeOther)
+}
+
+// handleOAuthCallback completes the OAuth login: mangalib redirects here
+// with the authorization code, the manager exchanges it for tokens.
+func (s *Server) handleOAuthCallback(w http.ResponseWriter, r *http.Request) {
+	if s.opts.Tokens == nil {
+		http.Error(w, "oauth is not configured", http.StatusNotImplemented)
+		return
+	}
+
+	q := r.URL.Query()
+	if e := q.Get("error"); e != "" {
+		http.Error(w, "mangalib login failed: "+e, http.StatusBadRequest)
+		return
+	}
+	code := q.Get("code")
+	if code == "" {
+		http.Error(w, "missing code", http.StatusBadRequest)
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
+	defer cancel()
+
+	if err := s.opts.Tokens.Callback(ctx, code, q.Get("state")); err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+
+	// persist the new refresh token through the settings manager so it
+	// survives restarts; the access token stays in memory only
+	if s.opts.Settings != nil {
+		v := s.opts.Settings.Values()
+		v.AuthToken = s.opts.Tokens.AccessToken()
+		v.RefreshToken = s.opts.Tokens.RefreshToken()
+		if err := s.opts.Settings.Set(r.Context(), v); err != nil {
+			s.opts.Logger.WithError(err).Warn("persisting oauth tokens")
+		}
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	fmt.Fprint(w, "<html><body style='font-family:system-ui;background:#111;color:#eee;padding:2rem'><h2>Mangalib login complete</h2><p>You can close this window.</p></body></html>")
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

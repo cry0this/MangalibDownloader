@@ -93,3 +93,21 @@ func TestValidate(t *testing.T) {
 		t.Error("zero chapter threads must be invalid")
 	}
 }
+
+func TestNormalizeToken(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"Bearer abc123", "abc123"},
+		{"bearer abc123", "abc123"},
+		{"  BEARER   abc123  ", "abc123"},
+		{"abc123", "abc123"},
+		{"", ""},
+		{"Bearer ", ""},
+		{"Bearer  ", ""},
+		{"bearertoken", "bearertoken"},
+	}
+	for _, tt := range tests {
+		if got := NormalizeToken(tt.in); got != tt.want {
+			t.Errorf("NormalizeToken(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}

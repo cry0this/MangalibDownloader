@@ -19,6 +19,7 @@ import (
 
 	"github.com/cry0this/MangalibDownloader/internal/jobs"
 	"github.com/cry0this/MangalibDownloader/internal/logger"
+	"github.com/cry0this/MangalibDownloader/internal/mangalib"
 	"github.com/cry0this/MangalibDownloader/internal/settings"
 	"github.com/cry0this/MangalibDownloader/internal/webserver"
 )
@@ -34,6 +35,7 @@ const (
 
 var (
 	flagAddr           string
+	flagBaseURL        string
 	flagDataDir        string
 	flagPassword       string
 	flagAuthToken      string
@@ -53,6 +55,7 @@ var serveCmd = &cobra.Command{
 
 func init() {
 	serveCmd.Flags().StringVar(&flagAddr, "addr", envOr("MD_ADDR", defaultAddr), "listen address (host:port)")
+	serveCmd.Flags().StringVar(&flagBaseURL, "base-url", os.Getenv("MD_BASE_URL"), "externally reachable base URL of this service (for the OAuth callback; empty = request host)")
 	serveCmd.Flags().StringVar(&flagDataDir, "data-dir", envOr("MD_DATA_DIR", defaultDataDir), "directory for downloads and job state")
 	serveCmd.Flags().StringVar(&flagPassword, "password", os.Getenv("MD_PASSWORD"), "web UI password (empty disables auth)")
 	serveCmd.Flags().StringVar(&flagAuthToken, "auth-token", os.Getenv("MD_AUTH_TOKEN"), "mangalib auth token")
@@ -104,6 +107,36 @@ func runServe(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	// token manager keeps the mangalib access token fresh: it refreshes
+	// from the refresh token automatically. The initial access token comes
+	// from the settings (a manually pasted value), so restricted manga work
+	// immediately after pasting without waiting for a refresh.
+	tokens := mangalib.NewTokenManager(log, settingsMgr.Values().RefreshToken)
+	if initial := settingsMgr.Values().AuthToken; initial != "" {
+		tokens.SetAccessToken(initial)
+	}
+	// persist rotated refresh tokens back to settings so they survive
+	// restarts and stay valid (the token is single-use)
+	tokens.SetOnRefresh(func(rt string) {
+		v := settingsMgr.Values()
+		if v.RefreshToken == rt {
+			return
+		}
+		v.RefreshToken = rt
+		if err := settingsMgr.Set(context.Background(), v); err != nil {
+			log.WithError(err).Warn("persisting rotated refresh token")
+		}
+	})
+	settingsMgr.OnChange(func(v settings.Values) {
+		if v.RefreshToken != tokens.RefreshToken() {
+			tokens.SetRefreshToken(v.RefreshToken)
+		}
+		// keep the cached access token in sync with manual edits
+		if v.AuthToken != "" && v.AuthToken != tokens.AccessToken() {
+			tokens.SetAccessToken(v.AuthToken)
+		}
+	})
+
 	// executor reads its options through the settings manager so runtime
 	// changes on the settings page apply immediately
 	executor := jobs.NewExecutorFunc(func() jobs.ExecutorOptions {
@@ -117,6 +150,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 			ThreadsLimit:   v.Threads,
 			ChapterThreads: int(v.ChapterThreads),
 			AuthToken:      v.AuthToken,
+			TokenFn:        tokens.Token,
 		}
 	})
 
@@ -178,6 +212,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 
 	srv, err := webserver.NewServer(webserver.Options{
 		Addr:         flagAddr,
+		BaseURL:      flagBaseURL,
 		DownloadsDir: downloadsDir,
 		Password:     flagPassword,
 		Logger:       log,
@@ -186,6 +221,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 		},
 		// settings are read live so edits on the settings page apply at once
 		Settings: settingsMgr,
+		Tokens:   tokens,
 		PreviewOpts: webserver.PreviewOptions{
 			RetryDelay:   flagRetryDelay,
 			DownloadsDir: downloadsDir,

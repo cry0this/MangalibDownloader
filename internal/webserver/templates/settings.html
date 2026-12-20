@@ -31,6 +31,10 @@ code{background:#2a2a2a;padding:.1rem .3rem;border-radius:3px}
   <input type="text" id="auth_token" value="{{.Settings.AuthToken}}" autocomplete="off">
   <div class="hint" data-i18n="authTokenHint">token for restricted chapters</div>
 
+  <label for="refresh_token" data-i18n="refreshToken">mangalib refresh token</label>
+  <input type="text" id="refresh_token" value="{{.Settings.RefreshToken}}" autocomplete="off">
+  <div class="hint" data-i18n-html="refreshTokenHint">when set, the access token is refreshed automatically; or <a href="/auth/login" data-i18n="oauthLogin">log in via mangalib</a> to obtain it</div>
+
   <label for="threads" data-i18n="threads">concurrent page downloads per chapter (threads)</label>
   <input type="number" id="threads" min="1" value="{{.Settings.Threads}}">
 
@@ -84,6 +88,7 @@ document.getElementById('settingsForm').addEventListener('submit', async e => {
   const $s = document.getElementById('status');
   const body = {
     auth_token: document.getElementById('auth_token').value,
+    refresh_token: document.getElementById('refresh_token').value,
     threads: parseInt(document.getElementById('threads').value)||0,
     chapter_threads: parseInt(document.getElementById('chapter_threads').value)||0,
     max_jobs: parseInt(document.getElementById('max_jobs').value)||0,
