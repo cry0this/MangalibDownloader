@@ -9,7 +9,7 @@ services:
       # Uncomment to enable:
       # MD_PASSWORD: "change-me"
       MD_AUTH_TOKEN: ""               # mangalib auth token (optional)
-      MD_THREADS: "4"                 # concurrent page downloads
+      MD_THREADS: "5"                 # concurrent page downloads
       MD_CHAPTER_THREADS: "2"         # concurrent chapter downloads per manga
       MD_MAX_JOBS: "2"                # concurrent manga downloads
       MD_TIMEOUT: "10"

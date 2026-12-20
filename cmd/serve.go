@@ -29,7 +29,7 @@ const (
 	defaultDataDir        = "data"
 	defaultJobsFile       = "jobs.json"
 	defaultMaxJobs        = 2
-	defaultServePages     = 4
+	defaultServePages     = 5
 	defaultChapterThreads = 2
 )
 
